@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { createApp } from './app.js';
 import type { Config } from './config.js';
+import { createPool } from './db/pool.js';
 
 export const WS_PATH = '/ws';
 
@@ -20,7 +21,9 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
 // Starts one HTTP server that serves both Express routes and the WebSocket upgrade
 // at /ws on the same port.
 export function startServer(config: Config): Promise<RunningServer> {
-  const app = createApp();
+  // The pool connects lazily: no database connection is made until the first query.
+  const pool = createPool(config.databaseUrl);
+  const app = createApp({ config, pool });
   const httpServer = createServer(app);
 
   // noServer: ws does not attach to the HTTP server itself; we decide below
@@ -65,12 +68,19 @@ export function startServer(config: Config): Promise<RunningServer> {
       // Idle keep-alive HTTP connections would otherwise delay close().
       httpServer.closeIdleConnections();
     });
+    // Last, once no request can still be using it.
+    await pool.end();
   }
 
   return new Promise((resolve, reject) => {
-    httpServer.once('error', reject);
+    // e.g. the port is already in use: release the pool and report the error.
+    const onListenError = (error: Error): void => {
+      void pool.end();
+      reject(error);
+    };
+    httpServer.once('error', onListenError);
     httpServer.listen(config.port, () => {
-      httpServer.off('error', reject);
+      httpServer.off('error', onListenError);
       const address = httpServer.address();
       const port = typeof address === 'object' && address !== null ? address.port : config.port;
       resolve({ port, close });

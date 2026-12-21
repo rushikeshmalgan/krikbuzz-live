@@ -14,6 +14,11 @@ export default defineConfig([
         tsconfigRootDir: import.meta.dirname,
       },
     },
+    rules: {
+      // A leading underscore marks a parameter that is unused on purpose
+      // (e.g. Express's (req, res, next) signature).
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    },
   },
   {
     // This config file is plain JavaScript and not part of the TypeScript project.

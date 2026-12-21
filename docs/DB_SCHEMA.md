@@ -1,6 +1,6 @@
 # DB schema (PostgreSQL)
 
-Rules the code must never break live in constraints, so the database blocks bad data even if the code has a bug. Apply changes through migrations only (`migrations/NNN_name.sql`), never by hand in production.
+Rules the code must never break live in constraints, so the database blocks bad data even if the code has a bug. Apply changes through migrations only (`apps/server/migrations/NNN_name.sql`, recorded in `schema_migrations`), never by hand in production. Applied migrations are never edited; add a new file instead.
 
 Overs are **1-based** everywhere (database, API, predictions): over 1 is the first over of an innings.
 

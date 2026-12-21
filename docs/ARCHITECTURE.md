@@ -18,7 +18,8 @@ apps/server/src/
   server.ts           # HTTP server + WebSocket upgrade at /ws on the same port
   index.ts            # startup and lifecycle: load config, start the server, shut down cleanly
   config.ts           # env vars, validated with Zod at startup
-  db/                 # pool, migrations, queries
+  cli.ts              # shared by entry points: load config or exit with a readable error
+  db/                 # pool (SSL), migration runner, seed, queries
   auth/               # signup, login, jwt, requireAuth, requireAdmin
   sim/                # simulator engine (pure) + loop (I/O)
   realtime/           # hub: rooms, replay, heartbeat
@@ -26,6 +27,10 @@ apps/server/src/
   chat/               # rate limiter, moderation, routes
   ai/                 # llm client, commentary worker, ask (facts builder)
   http/errors.ts      # AppError + error middleware (one error shape)
+  scripts/            # npm run migrate / npm run seed entry points
+  testing/            # test-only helpers (test database guard); not built
+apps/server/migrations/  # 001_initial_schema.sql, ... (plain SQL)
+apps/server/certs/       # supabase-ca.crt (public CA certificate for SSL verification)
 apps/web/             # Next.js app (App Router)
 scripts/load.ts       # 50/200-client load test
 ```
@@ -43,6 +48,7 @@ Names are listed in `.env.example` (no values). The server validates its variabl
 | `LLM_PROVIDER` | server | `groq` or `gemini` |
 | `LLM_MODEL` | server | Model name for that provider |
 | `LLM_API_KEY` | server | **Optional.** Without it the server runs and uses template commentary/fallbacks. If set, `LLM_PROVIDER` and `LLM_MODEL` are required |
+| `TEST_DATABASE_URL` | server tests | Local test database (name must end in `_test`); tests wipe it. Never the Supabase URL |
 | `NEXT_PUBLIC_API_URL` | web | Base URL of the API |
 | `NEXT_PUBLIC_WS_URL` | web | WebSocket URL (`ws://` or `wss://`, ending in `/ws`) |
 
@@ -73,5 +79,8 @@ Locally the server reads the root `.env`; the web app reads `apps/web/.env.local
 | 9 | Hosting: Vercel + Render free (pinged) Mon–Tue; always-on host from **Wednesday** (Heroku via Student Pack if approved, else Railway Hobby) | Sleeping free hosts stop the simulator; moving early leaves four days to test on the real host | Fly.io (no free tier), Koyeb (sleeps after 1 h), staying on Render free until Saturday (too late to find problems) |
 | 10 | Prediction validation under `SELECT ... FOR SHARE` on the match row, in the same transaction as the insert | Conflicts with the simulator's `UPDATE`, so a prediction can't slip in after the over's first delivery | Checking `balls` without a lock (race with the first ball); `FOR UPDATE` (would also serialise predictions with each other) |
 | 11 | Leaderboard points accumulate across cycles | A fan's points aren't wiped every time the demo match loops | Current cycle only (leaderboard empties every loop) |
+| 12 | Supabase **session pooler** (port 5432) with SSL verified against Supabase's CA certificate | Render can't reach the IPv6-only direct connection; the transaction pooler (6543) breaks the `FOR SHARE` transactions; verifying the CA stops a fake server | Direct connection, transaction pooler, `rejectUnauthorized: false` (encrypted but unverified) |
+| 13 | Plain SQL migrations + small runner with checksums and an advisory lock | Every line is visible SQL I can explain; edited or out-of-order migrations fail loudly | An ORM or migration library (more to learn and defend) |
+| 14 | Tests use a separate local `krikbuzz_test` database | Tests wipe their database; a physically separate one can never touch Supabase data | A test schema inside Supabase (one `search_path` mistake hits real tables) |
 
 Add a row every time you make a real choice. It becomes your walkthrough answers.

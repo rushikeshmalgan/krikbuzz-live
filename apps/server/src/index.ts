@@ -1,20 +1,7 @@
-// Entry point: the only file with side effects. It loads the config, starts the
-// server and handles shutdown. Everything else is importable without starting anything.
-import { ConfigError, loadConfig, type Config } from './config.js';
+// Entry point of the server: it loads the config, starts the server and handles
+// shutdown. Everything it imports can be loaded without starting anything.
+import { readConfigOrExit } from './cli.js';
 import { startServer } from './server.js';
-
-function readConfigOrExit(): Config {
-  try {
-    return loadConfig(process.env);
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      // Fail fast at startup with a readable list of what's wrong.
-      console.error(error.message);
-      process.exit(1);
-    }
-    throw error;
-  }
-}
 
 const config = readConfigOrExit();
 const server = await startServer(config);

@@ -16,7 +16,9 @@
     "test": "npm run test --workspaces",
     "lint": "npm run lint --workspaces && prettier --check .",
     "typecheck": "npm run typecheck --workspaces",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "migrate": "npm run migrate -w @krikbuzz/server",
+    "seed": "npm run seed -w @krikbuzz/server"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

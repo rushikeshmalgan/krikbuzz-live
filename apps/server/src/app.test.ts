@@ -1,5 +1,6 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TEST_ENV } from './testing/env.js';
 
 describe('importing the Express app', () => {
   afterEach(() => {
@@ -13,9 +14,14 @@ describe('importing the Express app', () => {
 
     const { createApp } = await import('./app.js');
     await import('./server.js');
-    const app = createApp();
+    const { loadConfig } = await import('./config.js');
+    const { createPool } = await import('./db/pool.js');
+    const config = loadConfig(TEST_ENV);
+    const pool = createPool(config.databaseUrl); // pg pools connect lazily
+    const app = createApp({ config, pool });
 
     expect(typeof app).toBe('function');
     expect(listen).not.toHaveBeenCalled();
+    await pool.end();
   });
 });

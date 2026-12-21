@@ -11,12 +11,12 @@ Verification: `npm run dev` in each; `git status` shows no .env. | Status: done 
 ### T-002: Database and migrations
 Requirements: DB_SCHEMA | Depends: T-001
 Acceptance: `npm run migrate` creates all tables on Supabase; seed creates match `demo` and one admin user (from env vars).
-Verification: run migrate twice (second run does nothing); check tables in Supabase. | Status: todo
+Verification: run migrate twice (second run does nothing); check tables in Supabase. | Status: done (21 Dec: verified on Supabase: migrate ×2, seed ×2, psql verify-full check of tables/constraints/indexes; 136 server tests pass with 0 skipped on local `krikbuzz_test`; typecheck, lint, build pass. Committed in one commit with T-003)
 
-### T-003: Health and auth **[YOU: JWT middleware]**
+### T-003: Auth (health endpoint done in T-001)
 Requirements: FR-AUTH-01..05 | Depends: T-002
 Acceptance: health returns exactly `{"status":"ok"}`; signup/login match API_SPEC; bcrypt; Zod validation; error shape; `requireAuth` and `requireAdmin` middleware; auth rate limiter (10/min per IP on signup and login); `app.set('trust proxy', 1)` so the limiter sees the real client IP behind the Render proxy.
-Verification: tests for signup, duplicate email (409), bad login (401), missing token (401), fan on admin route (403), 11th auth request in a minute → 429. | Status: todo
+Verification: tests for signup, duplicate email (409), bad login (401), missing token (401), fan on admin route (403), 11th auth request in a minute → 429. | Status: done (21 Dec: 156 server tests pass, 0 skipped, including the 20 requireAuth/requireAdmin contract tests; on the production build against the local test database: signup 201, duplicate 409, short password 400, login 200, bad login 401, 11th request 429 with Retry-After; typecheck, lint, build pass)
 
 ### T-004: Deploy
 Depends: T-003
