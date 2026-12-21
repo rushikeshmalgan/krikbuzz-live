@@ -49,9 +49,10 @@ export async function createFan(
 
 // A real bcrypt hash of a random password, made once. Comparing against it when
 // the email doesn't exist makes that path take as long as a wrong password, so
-// response times don't reveal which emails have accounts.
+// response times don't reveal which emails have accounts. It is made by
+// hashPassword, so it always has the same cost as real hashes.
 let dummyHash: Promise<string> | undefined;
-function getDummyHash(): Promise<string> {
+export function getDummyHash(): Promise<string> {
   dummyHash ??= hashPassword(randomUUID());
   return dummyHash;
 }

@@ -1,5 +1,6 @@
 // Signup and login against the local test database in TEST_DATABASE_URL.
 // Without TEST_DATABASE_URL these tests are reported as skipped.
+import bcrypt from 'bcrypt';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../config.js';
@@ -77,13 +78,13 @@ describe.skipIf(testUrl === undefined || testUrl === '')('auth routes (TEST_DATA
       expect(result.text).not.toContain('$2b$');
     });
 
-    it('stores a bcrypt hash (cost 12), not the password', async () => {
+    it('stores a bcrypt hash (cost 10), not the password', async () => {
       await post('/api/auth/signup', asha);
 
       const { rows } = await pool.query<{ password_hash: string }>(
         'SELECT password_hash FROM users',
       );
-      expect(rows[0]?.password_hash).toMatch(/^\$2b\$12\$/);
+      expect(rows[0]?.password_hash).toMatch(/^\$2b\$10\$/);
     });
 
     it('returns a token that identifies the new user as a fan', async () => {
@@ -134,6 +135,19 @@ describe.skipIf(testUrl === undefined || testUrl === '')('auth routes (TEST_DATA
   });
 
   describe('POST /api/auth/login', () => {
+    it('logs in a user whose hash was made at cost 12 (e.g. the admin seeded earlier)', async () => {
+      const oldHash = await bcrypt.hash(asha.password, 12);
+      await pool.query(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, $2, $3, 'fan')`,
+        [asha.email, asha.name, oldHash],
+      );
+
+      const result = await post('/api/auth/login', { email: asha.email, password: asha.password });
+
+      expect(result.status).toBe(200);
+      expect(result.body.user?.email).toBe(asha.email);
+    });
+
     it('answers 200 with the same shape as signup', async () => {
       const signup = await post('/api/auth/signup', asha);
 
