@@ -2,7 +2,9 @@ import express, { type Express } from 'express';
 import type { Pool } from 'pg';
 import { createAuthRouter } from './auth/routes.js';
 import type { Config } from './config.js';
+import { cors } from './http/cors.js';
 import { errorHandler, notFound } from './http/errors.js';
+import { logProxyChain } from './http/proxy-chain.js';
 
 export interface AppDependencies {
   config: Config;
@@ -17,10 +19,14 @@ export function createApp({ config, pool }: AppDependencies): Express {
   // Don't advertise "X-Powered-By: Express" to every client.
   app.disable('x-powered-by');
 
-  // Trust exactly one proxy hop (Render's load balancer). req.ip is then the
-  // address that proxy saw, taken from the last X-Forwarded-For entry. With
-  // `true`, a client could put any address at the front and dodge per-IP limits.
-  app.set('trust proxy', 1);
+  // Trust exactly TRUST_PROXY_HOPS proxies (default 1: Render's load balancer).
+  // req.ip is then the entry that many hops back from the end of X-Forwarded-For.
+  // Anything a client writes in front of it is ignored. With `true`, a client could
+  // put any address at the front and dodge per-IP limits.
+  app.set('trust proxy', config.trustProxyHops);
+
+  // First, so every response (errors and 429s included) carries the CORS headers.
+  app.use(cors(config.corsOrigins));
 
   // Parse JSON bodies; anything over 10 kB is refused (400) before it reaches a route.
   app.use(express.json({ limit: '10kb' }));
@@ -30,7 +36,13 @@ export function createApp({ config, pool }: AppDependencies): Express {
     res.status(200).json({ status: 'ok' });
   });
 
-  app.use('/api/auth', createAuthRouter({ pool, jwtSecret: config.jwtSecret }));
+  if (config.logProxyChain) {
+    app.use('/api/auth', logProxyChain(config.trustProxyHops));
+  }
+  app.use(
+    '/api/auth',
+    createAuthRouter({ pool, jwtSecret: config.jwtSecret, rateLimitMax: config.authRateLimitMax }),
+  );
 
   // These two must stay last: unknown routes, then the single error formatter.
   app.use(notFound);

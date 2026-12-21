@@ -6,7 +6,7 @@ import { startServer } from './server.js';
 const config = readConfigOrExit();
 const server = await startServer(config);
 
-console.log(`Server listening on http://localhost:${server.port} (WebSocket at /ws)`);
+console.log(`Server listening on port ${server.port}, all IPv4 interfaces (WebSocket at /ws)`);
 console.log(
   config.llm
     ? `LLM: ${config.llm.provider} / ${config.llm.model}`

@@ -24,6 +24,7 @@ Success: 200 `{"status":"ok"}`. Exactly this body.
 Auth: none
 Request: `{ "email": string, "password": string (≥8), "name": string (1–50) }`
 Success: 201 `{ "token": "...", "user": { "id", "email", "name", "role" } }`
+Validation (ours, check the brief): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409.
 Errors: 400 VALIDATION_ERROR, 409 EMAIL_TAKEN, 429 RATE_LIMITED
 Rate limit: 10 requests/minute per IP
 
@@ -31,8 +32,11 @@ Rate limit: 10 requests/minute per IP
 Auth: none
 Request: `{ "email": string, "password": string }`
 Success: 200 same shape as signup
+Validation (ours, check the brief): `email` is trimmed; `password` at most 72 bytes (same reason as signup). No format check: a wrong value just gets 401.
 Errors: 400, 401 INVALID_CREDENTIALS, 429 RATE_LIMITED
 Rate limit: 10 requests/minute per IP
+
+**Auth rate limit details (ours):** one sliding 60 s window per client IP, shared by signup and login, counted before validation. 429 responses carry `Retry-After` (seconds). The limit is `AUTH_RATE_LIMIT_MAX` (default 10, the value above; the live server may use a higher value until the brief confirms the number).
 
 ### GET /api/matches  **[contract]**  (FR-MATCH-01)
 Auth: none

@@ -153,3 +153,37 @@ describe('auth rate limit: 10 requests per minute per IP, shared by signup and l
     expect(statuses.at(-1)).toBe(429);
   });
 });
+
+describe('auth rate limit settings from the environment', () => {
+  // Replaces the default server from beforeEach with one built from these variables.
+  async function restartWith(env: Record<string, string>): Promise<void> {
+    await server.close();
+    server = await startServer({ ...loadConfig({ ...TEST_ENV, ...env }), port: 0 });
+  }
+
+  it('uses AUTH_RATE_LIMIT_MAX as the per-minute limit', async () => {
+    await restartWith({ AUTH_RATE_LIMIT_MAX: '3' });
+    const statuses: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      statuses.push((await post('/api/auth/login', '{}', { forwardedFor: '203.0.113.7' })).status);
+    }
+
+    expect(statuses).toEqual([400, 400, 400, 429]);
+  });
+
+  it('with TRUST_PROXY_HOPS=2, takes the client IP two entries back and ignores anything in front', async () => {
+    await restartWith({ AUTH_RATE_LIMIT_MAX: '3', TRUST_PROXY_HOPS: '2' });
+    // "<written by the client>, <client IP added by proxy 1>, <proxy 1 added by proxy 2>"
+    const statuses: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const forwardedFor = `10.0.0.${i}, 203.0.113.7, 198.51.100.1`;
+      statuses.push((await post('/api/auth/login', '{}', { forwardedFor })).status);
+    }
+    const otherClient = await post('/api/auth/login', '{}', {
+      forwardedFor: '203.0.113.99, 198.51.100.1',
+    });
+
+    expect(statuses).toEqual([400, 400, 400, 429]);
+    expect(otherClient.status).toBe(400); // same proxy, different client: its own bucket
+  });
+});

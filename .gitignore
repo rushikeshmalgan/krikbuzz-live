@@ -19,3 +19,6 @@ next-env.d.ts
 .DS_Store
 Thumbs.db
 .vercel/
+
+# Local-only notes (e.g. the contest brief): never committed
+docs/*.local.md

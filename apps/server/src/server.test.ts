@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import net from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { loadConfig } from './config.js';
 import { startServer, type RunningServer } from './server.js';
@@ -14,6 +15,7 @@ const validEnv = {
 let server: RunningServer | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await server?.close();
   server = undefined;
 });
@@ -24,9 +26,9 @@ async function start(env: Record<string, string | undefined> = validEnv): Promis
   return server;
 }
 
-function openWebSocket(url: string): Promise<WebSocket> {
+function openWebSocket(url: string, options: WebSocket.ClientOptions = {}): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(url, options);
     ws.once('open', () => resolve(ws));
     ws.on('error', reject);
   });
@@ -64,6 +66,14 @@ describe('HTTP server', () => {
     expect(response.status).toBe(404);
   });
 
+  it('listens on 0.0.0.0, the host Render requires (Node would default to ::)', async () => {
+    const listen = vi.spyOn(net.Server.prototype, 'listen');
+
+    await start();
+
+    expect(listen).toHaveBeenCalledWith(0, '0.0.0.0', expect.any(Function));
+  });
+
   it('starts without LLM_API_KEY', async () => {
     const { port } = await start({ ...validEnv, LLM_API_KEY: '' });
 
@@ -83,6 +93,20 @@ describe('WebSocket upgrade', () => {
     expect(health.status).toBe(200);
     expect(ws.readyState).toBe(WebSocket.OPEN);
     ws.close();
+  });
+
+  it('accepts any Origin, or none: test clients may send their own, and auth is by token', async () => {
+    const { port } = await start();
+    const url = `ws://127.0.0.1:${port}/ws?matchId=demo&since=0`;
+
+    const unknownOrigin = await openWebSocket(url, { origin: 'https://unknown.example' });
+    const allowedOrigin = await openWebSocket(url, { origin: 'http://localhost:3000' });
+    const noOrigin = await openWebSocket(url);
+
+    for (const ws of [unknownOrigin, allowedOrigin, noOrigin]) {
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+      ws.close();
+    }
   });
 
   it('rejects upgrades on any other path with 404', async () => {

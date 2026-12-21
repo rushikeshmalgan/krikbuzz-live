@@ -9,20 +9,32 @@ import { loginSchema, signupSchema } from './schemas.js';
 import { signAccessToken } from './tokens.js';
 import { createFan, findUserByCredentials, type PublicUser } from './users.js';
 
-export const AUTH_RATE_LIMIT = { limit: 10, windowMs: 60_000 };
+// The limit per window comes from AUTH_RATE_LIMIT_MAX (default 10, as in API_SPEC).
+export const AUTH_RATE_LIMIT_WINDOW_MS = 60_000;
 
 function authResponse(user: PublicUser, jwtSecret: string): { token: string; user: PublicUser } {
   return { token: signAccessToken({ id: user.id, role: user.role }, jwtSecret), user };
 }
 
-export function createAuthRouter({ pool, jwtSecret }: { pool: Pool; jwtSecret: string }): Router {
+export function createAuthRouter({
+  pool,
+  jwtSecret,
+  rateLimitMax,
+}: {
+  pool: Pool;
+  jwtSecret: string;
+  rateLimitMax: number;
+}): Router {
   const router = Router();
 
-  // One limiter shared by signup and login: 10 requests per minute per client IP.
+  // One limiter shared by signup and login: rateLimitMax requests per minute per client IP.
   // It runs before validation, so invalid requests count too (stops brute force).
-  // req.ip is the real client IP because app.ts sets 'trust proxy' to 1.
+  // req.ip is the real client IP because app.ts sets 'trust proxy' to the hop count.
   const limitByIp = rateLimit({
-    limiter: createSlidingWindowLimiter(AUTH_RATE_LIMIT),
+    limiter: createSlidingWindowLimiter({
+      limit: rateLimitMax,
+      windowMs: AUTH_RATE_LIMIT_WINDOW_MS,
+    }),
     key: (req) => req.ip ?? 'unknown',
   });
 

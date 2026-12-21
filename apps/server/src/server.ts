@@ -6,6 +6,8 @@ import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
 
 export const WS_PATH = '/ws';
+// Render's docs: a web service must bind to 0.0.0.0. Without a host, Node binds to ::.
+export const LISTEN_HOST = '0.0.0.0';
 
 export interface RunningServer {
   // The port actually in use (useful when the config asked for port 0 = "any free port").
@@ -79,7 +81,7 @@ export function startServer(config: Config): Promise<RunningServer> {
       reject(error);
     };
     httpServer.once('error', onListenError);
-    httpServer.listen(config.port, () => {
+    httpServer.listen(config.port, LISTEN_HOST, () => {
       httpServer.off('error', onListenError);
       const address = httpServer.address();
       const port = typeof address === 'object' && address !== null ? address.port : config.port;

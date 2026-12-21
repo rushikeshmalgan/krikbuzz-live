@@ -12,6 +12,13 @@ export interface Config {
   jwtSecret: string;
   admin: { email: string; password: string };
   corsOrigins: string[];
+  // How many proxies sit in front of the server (Render: measured at deploy time).
+  // Express then takes the client IP from that many hops back in X-Forwarded-For.
+  trustProxyHops: number;
+  // Temporary deploy diagnostic: logs how many X-Forwarded-For entries auth requests carry.
+  logProxyChain: boolean;
+  // Signup + login requests allowed per IP per minute.
+  authRateLimitMax: number;
   // null means "no LLM configured": AI features use their template fallbacks.
   llm: LlmConfig | null;
 }
@@ -66,6 +73,9 @@ const envSchema = z
     ADMIN_EMAIL: z.email('must be an email address'),
     ADMIN_PASSWORD: z.string().min(8, 'must be at least 8 characters'),
     CORS_ORIGIN: originList,
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(1),
+    LOG_PROXY_CHAIN: z.stringbool().default(false),
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
     LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),
@@ -125,6 +135,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     jwtSecret: parsed.JWT_SECRET,
     admin: { email: parsed.ADMIN_EMAIL, password: parsed.ADMIN_PASSWORD },
     corsOrigins: parsed.CORS_ORIGIN,
+    trustProxyHops: parsed.TRUST_PROXY_HOPS,
+    logProxyChain: parsed.LOG_PROXY_CHAIN,
+    authRateLimitMax: parsed.AUTH_RATE_LIMIT_MAX,
     llm,
   };
 }

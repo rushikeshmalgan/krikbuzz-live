@@ -6,7 +6,7 @@
     "apps/web"
   ],
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.12 <23"
   },
   "scripts": {
     "dev": "concurrently --names server,web --prefix-colors blue,magenta --kill-others-on-fail \"npm run dev -w @krikbuzz/server\" \"npm run dev -w @krikbuzz/web\"",

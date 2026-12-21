@@ -21,7 +21,8 @@ Verification: tests for signup, duplicate email (409), bad login (401), missing 
 ### T-004: Deploy
 Depends: T-003
 Acceptance: server on Render (free), web on Vercel, cron-job.org pings /api/health every 10 min, CORS allows the Vercel domain only (`CORS_ORIGIN` on Render = the Vercel URL); `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` set on Vercel.
-Verification: curl the live health URL; sign up in incognito on your phone. | Status: todo
+Verification: curl the live health URL; sign up in incognito on your phone. | Status: code done (commit `feat: T-004 deploy readiness`); dashboards and live checks pending
+Code: binds 0.0.0.0; CORS middleware from `CORS_ORIGIN` (no Origin header = untouched); WebSocket accepts any Origin; `TRUST_PROXY_HOPS`, `LOG_PROXY_CHAIN`, `AUTH_RATE_LIMIT_MAX` env vars; Node engines bounded to 22; lockfile regenerated with every platform's esbuild package; smoke script `npx tsx apps/server/src/scripts/smoke.ts <api-url> [--origin <web-url>] [--rate-limit <n>]`.
 
 ## M1 Tue 22: live feed and realtime (32 points, riskiest)
 ### T-005: Simulator

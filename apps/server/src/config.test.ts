@@ -38,6 +38,9 @@ describe('loadConfig', () => {
       jwtSecret: 'test-secret-that-is-at-least-32-characters',
       admin: { email: 'admin@example.com', password: 'admin-password' },
       corsOrigins: ['http://localhost:3000'],
+      trustProxyHops: 1,
+      logProxyChain: false,
+      authRateLimitMax: 10,
       llm: null,
     });
   });
@@ -79,6 +82,12 @@ describe('loadConfig', () => {
     ['ADMIN_EMAIL', 'not-an-email'],
     ['ADMIN_PASSWORD', 'short'],
     ['LLM_PROVIDER', 'openai'],
+    ['TRUST_PROXY_HOPS', '-1'],
+    ['TRUST_PROXY_HOPS', '1.5'],
+    ['TRUST_PROXY_HOPS', '11'],
+    ['LOG_PROXY_CHAIN', 'maybe'],
+    ['AUTH_RATE_LIMIT_MAX', '0'],
+    ['AUTH_RATE_LIMIT_MAX', 'ten'],
   ])('rejects an invalid %s (%s)', (name, value) => {
     expect(configErrorFor(withEnv({ [name]: value }))).toContain(name);
   });
@@ -142,5 +151,22 @@ describe('CORS_ORIGIN', () => {
     ['an empty entry from a stray comma', 'http://localhost:3000,'],
   ])('rejects %s', (_label, value) => {
     expect(configErrorFor(withEnv({ CORS_ORIGIN: value }))).toContain('CORS_ORIGIN');
+  });
+});
+
+describe('deployment settings', () => {
+  it('reads TRUST_PROXY_HOPS as the number of proxies in front of the server', () => {
+    expect(loadConfig(withEnv({ TRUST_PROXY_HOPS: '2' })).trustProxyHops).toBe(2);
+    expect(loadConfig(withEnv({ TRUST_PROXY_HOPS: '0' })).trustProxyHops).toBe(0);
+  });
+
+  it('reads LOG_PROXY_CHAIN as a boolean, off by default', () => {
+    expect(loadConfig(withEnv({ LOG_PROXY_CHAIN: 'true' })).logProxyChain).toBe(true);
+    expect(loadConfig(withEnv({ LOG_PROXY_CHAIN: '1' })).logProxyChain).toBe(true);
+    expect(loadConfig(withEnv({ LOG_PROXY_CHAIN: 'false' })).logProxyChain).toBe(false);
+  });
+
+  it('reads AUTH_RATE_LIMIT_MAX; the default stays 10 as in API_SPEC', () => {
+    expect(loadConfig(withEnv({ AUTH_RATE_LIMIT_MAX: '120' })).authRateLimitMax).toBe(120);
   });
 });
