@@ -83,6 +83,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 | Buckets | 0-5, 6-10, 11+ |
 | Points | Exact 10, adjacent 3, else 0 |
 | Partial overs | Scored when an innings ends mid-over |
+| Unbowled overs | Predictions for overs never bowled (innings ended early) are void: points stay NULL, excluded from the leaderboard, no penalty |
 | Leaderboard | All cycles; points accumulate |
 | Reset | New cycle from innings 1, over 1; seq never resets or is reused |
 | Auth limit | 10 requests/min per IP (signup, login) |
@@ -107,4 +108,4 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 3. Exact chat response and does chat history need a GET?
 4. What does `/simulate` take in its body?
 5. ~~Overs per innings: specified or free?~~ **Answered by our default: 5 overs per innings.** The brief still wins if it specifies a number.
-6. (ours) Predictions for overs that are never bowled because the innings ended early: leave them unscored (points null), or score them? Not decided yet.
+6. ~~(ours) Predictions for overs that are never bowled because the innings ended early?~~ **Decided: void.** Points stay NULL, they are excluded from the leaderboard, and there is no penalty (see §5).

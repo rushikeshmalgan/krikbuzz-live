@@ -7,5 +7,3 @@ next-env.d.ts
 # The spec documents are kept exactly as written.
 docs/
 CLAUDE.md
-# README.md is saved as UTF-16 and gets rewritten in T-019.
-README.md

@@ -56,7 +56,7 @@ Requirements: FR-PRED-01..03 | Acceptance: current cycle filled by server; `SELE
 Verification: tests: duplicate → 409; predicting the current or a past over → 409 OVER_LOCKED; two parallel requests → exactly one 201; concurrency test where a prediction races the over's first delivery → it either commits before the delivery or is rejected after it, never succeeds late.
 
 ### T-010: Scoring
-Requirements: FR-PRED-04..05 | Acceptance: scoring happens **inside the over-ending ball transaction** (DB_SCHEMA "Insert a ball"): on the 6th legal ball, or when the innings ends mid-over (partial over), insert into `scored_overs` (ON CONFLICT DO NOTHING); only if inserted, update points; broadcast `over_scored` after commit.
+Requirements: FR-PRED-04..05 | Acceptance: scoring happens **inside the over-ending ball transaction** (DB_SCHEMA "Insert a ball"): on the 6th legal ball, or when the innings ends mid-over (partial over), insert into `scored_overs` (ON CONFLICT DO NOTHING); only if inserted, update points; broadcast `over_scored` after commit. Predictions for overs never bowled (innings ended early) are void: points stay NULL, they are excluded from the leaderboard, no penalty.
 Verification: unit tests for bucket and points (0, 5, 6, 10, 11, with extras); partial over scored; restart test: an over is never scored twice; rollback test: if the transaction fails, neither the ball nor its scoring is saved.
 
 ### T-011: Leaderboard | FR-LB-01 | Acceptance: points accumulate across all cycles. Verification: two test users with known points rank correctly; tie rule.
