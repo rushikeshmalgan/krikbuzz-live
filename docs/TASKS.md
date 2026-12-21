@@ -6,7 +6,7 @@ A task is done only when its verification passed. **[YOU]** = write it yourself 
 ### T-001: Repo and monorepo setup
 Requirements: — | Files: package.json, apps/server, apps/web, .gitignore, .env.example
 Acceptance: `apps/server` (Express + ws, TypeScript) and `apps/web` (Next.js) run locally; `.env` ignored; `.env.example` lists names only.
-Verification: `npm run dev` in each; `git status` shows no .env. | Status: todo
+Verification: `npm run dev` in each; `git status` shows no .env. | Status: done (21 Dec: typecheck, lint, 38 tests and build pass; both apps start locally)
 
 ### T-002: Database and migrations
 Requirements: DB_SCHEMA | Depends: T-001

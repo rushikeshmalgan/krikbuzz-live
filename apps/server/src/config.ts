@@ -1,0 +1,130 @@
+import { z } from 'zod';
+
+export interface LlmConfig {
+  provider: 'groq' | 'gemini';
+  model: string;
+  apiKey: string;
+}
+
+export interface Config {
+  port: number;
+  databaseUrl: string;
+  jwtSecret: string;
+  admin: { email: string; password: string };
+  corsOrigins: string[];
+  // null means "no LLM configured": AI features use their template fallbacks.
+  llm: LlmConfig | null;
+}
+
+// Thrown when the environment is invalid. The message names each bad variable
+// and says what is wrong, but never repeats the value (it may be a secret).
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+// Turns "https://example.com/" into "https://example.com".
+// Returns null if the entry is not a bare http(s) origin (no path, query, hash or credentials).
+function toOrigin(entry: string): string | null {
+  const url = URL.parse(entry);
+  if (url === null) {
+    return null;
+  }
+  const isHttp = url.protocol === 'http:' || url.protocol === 'https:';
+  const isBareOrigin =
+    url.pathname === '/' &&
+    url.search === '' &&
+    url.hash === '' &&
+    url.username === '' &&
+    url.password === '';
+  return isHttp && isBareOrigin ? url.origin : null;
+}
+
+const originList = z.string().transform((raw, ctx) => {
+  const origins: string[] = [];
+  for (const entry of raw.split(',').map((part) => part.trim())) {
+    const origin = toOrigin(entry);
+    if (origin === null) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'each comma-separated entry must be an origin like https://example.com',
+      });
+      return z.NEVER;
+    }
+    origins.push(origin);
+  }
+  return origins;
+});
+
+const envSchema = z
+  .object({
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    DATABASE_URL: z.url({
+      protocol: /^postgres(ql)?$/,
+      error: 'must be a postgres:// or postgresql:// URL',
+    }),
+    JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
+    ADMIN_EMAIL: z.email('must be an email address'),
+    ADMIN_PASSWORD: z.string().min(8, 'must be at least 8 characters'),
+    CORS_ORIGIN: originList,
+    LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
+    LLM_MODEL: z.string().optional(),
+    LLM_API_KEY: z.string().optional(),
+  })
+  .superRefine((env, ctx) => {
+    // The key alone is not enough to call an LLM: we also need to know which one.
+    if (env.LLM_API_KEY === undefined) {
+      return;
+    }
+    if (env.LLM_PROVIDER === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LLM_PROVIDER'],
+        message: 'required when LLM_API_KEY is set',
+      });
+    }
+    if (env.LLM_MODEL === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LLM_MODEL'],
+        message: 'required when LLM_API_KEY is set',
+      });
+    }
+  });
+
+// An empty value (e.g. "JWT_SECRET=" copied from .env.example) counts as not set.
+function dropEmptyValues(env: Record<string, string | undefined>): Record<string, string> {
+  const cleaned: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && value.trim() !== '') {
+      cleaned[name] = value.trim();
+    }
+  }
+  return cleaned;
+}
+
+export function loadConfig(env: Record<string, string | undefined>): Config {
+  const result = envSchema.safeParse(dropEmptyValues(env));
+  if (!result.success) {
+    const problems = result.error.issues.map(
+      (issue) => `  ${issue.path.join('.')}: ${issue.message}`,
+    );
+    throw new ConfigError(`Invalid environment variables:\n${problems.join('\n')}`);
+  }
+
+  const parsed = result.data;
+  const llm =
+    parsed.LLM_API_KEY !== undefined &&
+    parsed.LLM_PROVIDER !== undefined &&
+    parsed.LLM_MODEL !== undefined
+      ? { provider: parsed.LLM_PROVIDER, model: parsed.LLM_MODEL, apiKey: parsed.LLM_API_KEY }
+      : null;
+
+  return {
+    port: parsed.PORT,
+    databaseUrl: parsed.DATABASE_URL,
+    jwtSecret: parsed.JWT_SECRET,
+    admin: { email: parsed.ADMIN_EMAIL, password: parsed.ADMIN_PASSWORD },
+    corsOrigins: parsed.CORS_ORIGIN,
+    llm,
+  };
+}
