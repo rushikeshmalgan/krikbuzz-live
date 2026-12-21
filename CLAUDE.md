@@ -1,0 +1,33 @@
+# Krikbuzz Live
+
+Real-time cricket match centre with AI (AccioJob India AI Open, Round 2). Scored by automated tests against a fixed API contract, then a 20-minute AI walkthrough of the code with the author.
+
+## Docs and precedence
+- `docs/PRD.md`: what and why. Wins on behaviour.
+- `docs/API_SPEC.md`: endpoint contract. **[contract] items are fixed: never rename a path, field or response shape.**
+- `docs/DB_SCHEMA.md`: tables and constraints. Changes only through a new migration.
+- `docs/ARCHITECTURE.md`: how, plus the decision log.
+- `docs/TASKS.md`: the work, one task at a time.
+
+## Commands
+- `npm run dev` (server: apps/server, web: apps/web)
+- `npm run migrate`, `npm run seed`
+- `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`
+- `npx tsx scripts/load.ts <ws-url> 50`
+
+## Conventions
+- TypeScript strict. Zod validates every request body and query, and env vars at startup.
+- Errors: throw `AppError(status, code, message)`; one middleware returns `{ "error": { "code", "message" } }`. No stack traces in responses.
+- Parameterised SQL only (`pg`), no string-built queries.
+- Pure logic (simulator engine, scoring, buckets, rate limiter) in pure functions with unit tests.
+- Broadcast only after the database commit.
+- Explicit semicolons; never put `return` on its own line before its value.
+
+## Rules for the agent
+1. Work on one task from TASKS.md. Show a plan first and wait for approval.
+2. The author writes the JWT middleware, prediction locking and reconnect replay himself. For those, review and explain; don't write them.
+3. Ask before adding a library, changing the schema or changing any API shape.
+4. Never commit secrets. `.env` stays ignored; `.env.example` holds names only.
+5. Never run `git reset --hard`, `git clean -fd` or `git push --force` without explicit approval.
+6. After each task: run typecheck, lint, tests and build, show the real output, and say what was and wasn't verified.
+7. Explain non-obvious code in plain words: the author must defend every line in the walkthrough.

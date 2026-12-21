@@ -1,0 +1,154 @@
+# DB schema (PostgreSQL)
+
+Rules the code must never break live in constraints, so the database blocks bad data even if the code has a bug. Apply changes through migrations only (`migrations/NNN_name.sql`), never by hand in production.
+
+Overs are **1-based** everywhere (database, API, predictions): over 1 is the first over of an innings.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS citext;
+
+CREATE TABLE users (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email         citext UNIQUE NOT NULL,
+  name          text NOT NULL CHECK (length(name) BETWEEN 1 AND 50),
+  password_hash text NOT NULL,
+  role          text NOT NULL DEFAULT 'fan' CHECK (role IN ('fan','admin')),
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE matches (
+  id              text PRIMARY KEY,            -- 'demo'
+  team_a          text NOT NULL,
+  team_b          text NOT NULL,
+  status          text NOT NULL DEFAULT 'live' CHECK (status IN ('live','stopped')),
+  cycle           int  NOT NULL DEFAULT 1,     -- which loop of the demo match
+  last_seq        bigint NOT NULL DEFAULT 0,   -- seq is never reset or reused
+  overs_per_innings int NOT NULL DEFAULT 5,
+  state           jsonb NOT NULL DEFAULT '{}', -- simulator state to resume after restart (see "Match state")
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE balls (
+  match_id     text   NOT NULL REFERENCES matches(id),
+  seq          bigint NOT NULL,
+  cycle        int    NOT NULL,
+  innings      smallint NOT NULL CHECK (innings IN (1,2)),
+  over_no      int    NOT NULL CHECK (over_no >= 1),
+  ball_in_over smallint NOT NULL,              -- 1-6 for legal balls; for wides/no-balls = legal balls already bowled (can be 0)
+  legal        boolean NOT NULL,
+  runs         smallint NOT NULL CHECK (runs BETWEEN 0 AND 7),  -- runs off the bat
+  extras       smallint NOT NULL DEFAULT 0,    -- wides, no-balls, byes, leg-byes
+  extra_type   text CHECK (extra_type IN ('wide','noball','bye','legbye')),
+  wicket       boolean NOT NULL DEFAULT false,
+  batter       text NOT NULL,
+  bowler       text NOT NULL,
+  score_runs   int NOT NULL,
+  score_wkts   smallint NOT NULL,
+  commentary   text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, seq)                 -- also the replay index
+);
+CREATE INDEX balls_over_idx ON balls (match_id, cycle, innings, over_no);
+
+CREATE TABLE predictions (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id    uuid NOT NULL REFERENCES users(id),
+  match_id   text NOT NULL REFERENCES matches(id),
+  cycle      int  NOT NULL,
+  innings    smallint NOT NULL CHECK (innings IN (1,2)),
+  over_no    int  NOT NULL CHECK (over_no >= 1),
+  bucket     text NOT NULL CHECK (bucket IN ('0-5','6-10','11+')),
+  points     smallint CHECK (points IN (0,3,10)), -- null until scored
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, match_id, cycle, innings, over_no)   -- FR-PRED-02
+);
+CREATE INDEX predictions_over_idx ON predictions (match_id, cycle, innings, over_no) WHERE points IS NULL;
+
+CREATE TABLE scored_overs (                     -- makes scoring run exactly once (FR-PRED-05)
+  match_id text NOT NULL, cycle int NOT NULL, innings smallint NOT NULL, over_no int NOT NULL,
+  runs int NOT NULL, bucket text NOT NULL, scored_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, cycle, innings, over_no)
+);
+
+CREATE TABLE chat_messages (
+  id         bigserial PRIMARY KEY,
+  match_id   text NOT NULL REFERENCES matches(id),
+  user_id    uuid NOT NULL REFERENCES users(id),
+  text       text NOT NULL CHECK (length(text) BETWEEN 1 AND 280),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX chat_match_idx ON chat_messages (match_id, created_at DESC);
+```
+
+## Why the `cycle` column
+The demo match loops forever, so "innings 1, over 3" happens again every cycle. Predictions and scoring are keyed by cycle, so a prediction from the last loop can't block or score in this one. The API body stays `{innings, over, bucket}` as the contract says; the server fills in the current cycle. `/simulate reset` also starts a new cycle (innings 1, over 1); seq keeps counting up and earlier predictions keep their original cycle.
+
+## Match state (`matches.state`)
+The simulator saves its state in the same transaction as each ball. The exact shape is finalised in T-005, but it must at least let the prediction lock check tell an **upcoming** over from one **already in progress**:
+- `innings`: the innings the next delivery belongs to.
+- `over`: the over (1-based) the next delivery belongs to.
+- `deliveriesInOver`: deliveries already bowled in that over, legal **or illegal**. `0` means the over has not started.
+
+An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it locks the over too.
+
+## Key queries
+- Replay / feed page: `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq LIMIT 500` (uses the primary key). Repeat with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, this naturally starts at the oldest retained ball (gaps from retention are historical and allowed).
+- Is an over open for predictions: read `cycle, state` from `matches` under `FOR SHARE` (see "Prediction insert"). The lock is decided from `matches.state`, **not** by searching `balls`.
+- Leaderboard (all cycles: points accumulate across match loops): `SELECT u.id, u.name, SUM(p.points), COUNT(*), MIN(p.created_at) FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY 3 DESC, 5 ASC LIMIT 50`.
+
+## Insert a ball (one atomic transaction, scoring included)
+```sql
+BEGIN;
+-- 1. Next seq and the new simulator state. The UPDATE takes the match row lock,
+--    so a seq can never be issued twice.
+UPDATE matches SET last_seq = last_seq + 1, state = $state, updated_at = now()
+  WHERE id = $1 RETURNING last_seq;
+-- 2. The ball itself, with that seq.
+INSERT INTO balls (...) VALUES (..., <that last_seq>, ...);
+-- 3. Only if this ball completes an over (the 6th legal ball, or the innings ends mid-over):
+--    total runs for the over, extras included.
+SELECT COALESCE(SUM(runs + extras), 0) FROM balls
+  WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4;
+--    bucket = pure function of those runs (in code).
+-- 4. Claim the over for scoring.
+INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket)
+  VALUES ($1, $2, $3, $4, $runs, $bucket)
+  ON CONFLICT DO NOTHING
+  RETURNING match_id;
+-- 5. Only if step 4 returned a row: score every unscored prediction for that over.
+UPDATE predictions
+  SET points = CASE WHEN bucket = $bucket THEN 10
+                    WHEN bucket = ANY($adjacentBuckets) THEN 3
+                    ELSE 0 END
+  WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4 AND points IS NULL;
+COMMIT;
+```
+- **Why one transaction:** a crash must never leave a completed over unscored. The ball and its scoring are saved together or not at all; after a crash the simulator resumes from the last committed state.
+- `scored_overs` + `ON CONFLICT DO NOTHING` is the second guard: even if the same over were processed twice (for example two server instances briefly overlapping during a deploy), only the first insert returns a row, so points are written once.
+- Broadcast `ball`, then `over_scored` (if the over was scored), only **after** a successful COMMIT, so no client sees data the database doesn't have. If the transaction fails, nothing is broadcast and the in-memory state is not advanced.
+
+## Prediction insert (one transaction)
+```sql
+BEGIN;
+SELECT cycle, state FROM matches WHERE id = $1 FOR SHARE;   -- no row → 404
+-- In code (pure function): validate the requested innings and over against state.
+--   Reject (409 OVER_LOCKED): completed overs, overs in a finished innings,
+--   and the current over once its first delivery (legal or illegal) has happened.
+--   Allow: any valid upcoming over, including the next over before its first delivery.
+INSERT INTO predictions (user_id, match_id, cycle, innings, over_no, bucket)
+  VALUES ($2, $1, <cycle from the SELECT>, $3, $4, $5)
+  RETURNING id, innings, over_no, bucket, points;
+-- Unique violation (SQLSTATE 23505) on the (user_id, match_id, cycle, innings, over_no)
+-- constraint → 409 ALREADY_PREDICTED.
+COMMIT;
+```
+**Why `FOR SHARE`:** the simulator's step 1 (`UPDATE matches ...`) needs a row lock that conflicts with `FOR SHARE` on the same match row. So the two can't interleave:
+- If the prediction takes the share lock first, the simulator's UPDATE waits until the prediction commits: the prediction was saved before the first ball.
+- If the simulator's UPDATE gets there first, the prediction's `SELECT ... FOR SHARE` waits for that ball's commit and then reads the new state, which shows the over has started: the prediction is rejected.
+
+A prediction can therefore never succeed after the first ball of its over. Share locks don't conflict with each other, so many predictions can run at the same time.
+
+## Retention
+At the start of each new cycle: `DELETE FROM balls WHERE match_id=$1 AND cycle < $current - 1`. A ball every 2.5 s is about 35,000 rows a day, so this keeps the database far under Supabase's free 500 MB.
+
+Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed. Sequence numbers are never reset or reused, so deleted seqs simply leave a historical gap before the oldest retained ball.

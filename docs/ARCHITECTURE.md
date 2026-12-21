@@ -1,0 +1,77 @@
+# Architecture
+
+## Components
+```
+Next.js (Vercel)  ──HTTPS──▶  Express API ─┐
+       │                                    ├─▶ PostgreSQL (Supabase)
+       └────────── WebSocket /ws ──▶  ws hub ┘
+                                     ▲
+                    Simulator loop ──┘ (same Node process)
+                    LLM (Groq/Gemini) ◀── commentary worker, moderation, ask
+```
+One Node process holds the API, the WebSocket hub and the simulator, on **one HTTP server and one port**: Express handles normal requests and the `ws` library handles the WebSocket upgrade at `/ws`. That's why it needs an always-on host (Vercel can't hold WebSockets or loops; free hosts that sleep stop the simulator).
+
+## Folders
+```
+apps/server/src/
+  app.ts              # Express application configuration (routes, middleware); importing it starts nothing
+  server.ts           # HTTP server + WebSocket upgrade at /ws on the same port
+  index.ts            # startup and lifecycle: load config, start the server, shut down cleanly
+  config.ts           # env vars, validated with Zod at startup
+  db/                 # pool, migrations, queries
+  auth/               # signup, login, jwt, requireAuth, requireAdmin
+  sim/                # simulator engine (pure) + loop (I/O)
+  realtime/           # hub: rooms, replay, heartbeat
+  predictions/        # lock check, scoring (pure), routes
+  chat/               # rate limiter, moderation, routes
+  ai/                 # llm client, commentary worker, ask (facts builder)
+  http/errors.ts      # AppError + error middleware (one error shape)
+apps/web/             # Next.js app (App Router)
+scripts/load.ts       # 50/200-client load test
+```
+
+## Environment variables
+Names are listed in `.env.example` (no values). The server validates its variables with Zod at startup and refuses to start if one is missing or invalid.
+
+| Name | Used by | Meaning |
+|---|---|---|
+| `PORT` | server | HTTP + WebSocket port (default 4000; hosts set it) |
+| `DATABASE_URL` | server | Postgres connection string |
+| `JWT_SECRET` | server | Signs tokens; at least 32 characters |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | server / seed | The seeded admin account |
+| `CORS_ORIGIN` | server | Comma-separated allowlist of web origins; locally `http://localhost:3000`, in production the Vercel URL |
+| `LLM_PROVIDER` | server | `groq` or `gemini` |
+| `LLM_MODEL` | server | Model name for that provider |
+| `LLM_API_KEY` | server | **Optional.** Without it the server runs and uses template commentary/fallbacks. If set, `LLM_PROVIDER` and `LLM_MODEL` are required |
+| `NEXT_PUBLIC_API_URL` | web | Base URL of the API |
+| `NEXT_PUBLIC_WS_URL` | web | WebSocket URL (`ws://` or `wss://`, ending in `/ws`) |
+
+Locally the server reads the root `.env`; the web app reads `apps/web/.env.local` (Next.js loads env files from its own folder). In production the hosts set them.
+
+## Key flows
+**New ball:** loop tick → engine computes the next ball (pure function of state) → **one transaction**: bump `last_seq`, insert the ball, save state, and if this ball ends an over (6th legal ball, or the innings ends mid-over) score that over in the same transaction (`scored_overs` ON CONFLICT DO NOTHING; only if inserted, update prediction points) → after commit: hub broadcasts `ball`, then `over_scored` if the over was scored → commentary job queued. A crash can never leave a completed over unscored, because the ball and its scoring are saved together or not at all.
+
+**Reconnect replay (walkthrough Q1):** client sends its last seen `seq`. Server (1) adds the socket to the room in buffering mode, (2) fixes a replay high-water mark (the match's last seq at that moment), (3) reads `balls WHERE seq > since` up to the high-water mark from the DB in pages of 500 and sends them, (4) flushes the buffered live balls in seq order, skipping any seq it already sent, (5) switches the socket to live. Subscribing *before* reading the DB means no ball can fall in the gap between the read and the subscribe; the seq check removes the overlap. Retention only runs when a new cycle starts and keeps the previous cycle, so it can't delete rows during a replay; if `since` is older than the oldest retained ball, replay starts at the oldest retained ball.
+
+**Prediction (walkthrough):** one transaction: `SELECT cycle, state FROM matches ... FOR SHARE` → pure lock check on `state` → insert. `FOR SHARE` conflicts with the simulator's `UPDATE matches`, so a prediction either commits before the over's first delivery or sees the new state and is rejected.
+
+**Grounded Ask (walkthrough Q2):** the model never sees free text from the internet. The server builds a small facts object from SQL for this match and tells the model to answer only from it and to say "the match data doesn't show that" otherwise. Temperature 0, short answers. Numbers come from SQL, never from the model's memory. Tested with questions that must be refused.
+
+**What breaks first at 100,000 fans (walkthrough Q3):** (1) one Node process's socket and send-buffer limits, so fan-out needs several instances behind a load balancer with Redis pub/sub (G1) or a managed pub/sub; (2) chat writes and the in-memory rate limiter, which must move to Redis; (3) Postgres connections, which need pooling (PgBouncer); (4) LLM cost and rate limits, so commentary is generated once per ball and cached, never per client. Balls are generated once and only fanned out, so the database load does not grow with fans.
+
+## Decision log (becomes ADRs)
+| # | Decision | Why | Alternatives |
+|---|---|---|---|
+| 1 | Express + `ws` in one process | Simplest way to share state; I know Express | Socket.IO (adds its own protocol, the contract wants plain WS), Fastify |
+| 2 | PostgreSQL on Supabase free | Constraints enforce the rules; free tier doesn't sleep on constant writes | Neon free (runs out of compute hours with a nonstop simulator), MongoDB |
+| 3 | `seq` from `matches.last_seq` in the same transaction | Gap-free, ordered, survives restarts | DB sequence (can leave gaps on rollback), timestamps (not unique) |
+| 4 | `cycle` column for the looping match | Predictions and scoring don't mix across loops | Reset seq (breaks replay), new match id per loop |
+| 5 | Unique constraint for one prediction per over | DB blocks races the code could miss | Check-then-insert in code (race) |
+| 6 | Atomic scoring: the over-ending ball and its scoring in one transaction, with `scored_overs` ON CONFLICT | A crash can't leave a completed over unscored, and an over is never scored twice | Separate scoring transaction after the ball (crash in between leaves the over unscored); in-memory flag (lost on restart) |
+| 7 | Commentary async with template fallback | LLM latency never delays the 1 s fan-out | Generate before broadcast (slow, fragile) |
+| 8 | JWT in Authorization header | Contract requires Bearer | Cookies |
+| 9 | Hosting: Vercel + Render free (pinged) Mon–Tue; always-on host from **Wednesday** (Heroku via Student Pack if approved, else Railway Hobby) | Sleeping free hosts stop the simulator; moving early leaves four days to test on the real host | Fly.io (no free tier), Koyeb (sleeps after 1 h), staying on Render free until Saturday (too late to find problems) |
+| 10 | Prediction validation under `SELECT ... FOR SHARE` on the match row, in the same transaction as the insert | Conflicts with the simulator's `UPDATE`, so a prediction can't slip in after the over's first delivery | Checking `balls` without a lock (race with the first ball); `FOR UPDATE` (would also serialise predictions with each other) |
+| 11 | Leaderboard points accumulate across cycles | A fan's points aren't wiped every time the demo match loops | Current cycle only (leaderboard empties every loop) |
+
+Add a row every time you make a real choice. It becomes your walkthrough answers.
