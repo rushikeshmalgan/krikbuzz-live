@@ -2,6 +2,8 @@
 
 A task is done only when its verification passed. **[YOU]** = write it yourself (walkthrough material); Claude Code/ChatGPT may review it only.
 
+Brief rules that shape every task: **mandatory items count only if they work on the live link**; hard deadline **27 Dec 2026, 11:59 PM IST** (our target: 6 PM); commit every day of the window; links lock once submitted.
+
 ## M0 Mon 21: skeleton deployed
 ### T-001: Repo and monorepo setup
 Requirements: — | Files: package.json, apps/server, apps/web, .gitignore, .env.example
@@ -21,17 +23,16 @@ Verification: tests for signup, duplicate email (409), bad login (401), missing 
 ### T-004: Deploy
 Depends: T-003
 Acceptance: server on Render (free), web on Vercel, cron-job.org pings /api/health every 10 min, CORS allows the Vercel domain only (`CORS_ORIGIN` on Render = the Vercel URL); `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` set on Vercel.
-Verification: curl the live health URL; sign up in incognito on your phone. | Status: code done (commit `feat: T-004 deploy readiness`); dashboards and live checks pending
+Verification: curl the live health URL; sign up in incognito on your phone. | Status: code done (commit `feat: T-004 deploy readiness`); dashboards and live checks pending. **Urgent: nothing scores until it works on the live link.**
 Code: binds 0.0.0.0; CORS middleware from `CORS_ORIGIN` (no Origin header = untouched); WebSocket accepts any Origin; `TRUST_PROXY_HOPS`, `LOG_PROXY_CHAIN`, `AUTH_RATE_LIMIT_MAX` env vars; Node engines bounded to 22; lockfile regenerated with every platform's esbuild package; smoke script `npx tsx apps/server/src/scripts/smoke.ts <api-url> [--origin <web-url>] [--rate-limit <n>]`.
 
 ## M1 Tue 22: live feed and realtime (32 points, riskiest)
-### T-005: Simulator
-Requirements: FR-SIM-01..04 | Depends: T-002
-Acceptance: ball every 2.5 s; legal-ball overs, numbered from 1; wickets end innings at 10 or overs run out; new cycle after innings 2; resumes from `matches.state` after restart; ball insert + seq in one transaction (DB_SCHEMA); `matches.state` records the current innings, over and deliveries bowled in it (needed by the T-009 lock check).
-Verification: unit tests for over counting with wides/no-balls; restart the server mid-over and check seq continues with no gap. | Risk: high
+### T-005: Simulator, matches list, balls feed, simulate (T-006 merged in)
+Requirements: FR-SIM-01..05, FR-MATCH-01, FR-FEED-01..02 | Depends: T-002
+Acceptance: match `demo`; at least one ball every 3 s (2.5 s default, `SIM_INTERVAL_MS` configurable for tests), looping forever with no clients connected; wides, no-balls and wickets; legal-ball overs numbered from 1; 5 overs per innings; an innings ends at 10 wickets, when its overs run out, or when the chasing side passes the target; new cycle after innings 2 (`cycle` column), seq never resets; retention keeps 2 cycles; resumes from `matches.state` after restart; seq + ball + state in one transaction (DB_SCHEMA); `matches.state` records the current innings, over and deliveries bowled in it (needed by the T-009 lock check); a clear hook for scoring in the same transaction as an over's last ball (built in T-010, not here); scoreboard (runs, wickets, overs from legal balls, run rate) correct to the ball. Endpoints: `GET /api/matches` (bare array), `GET /api/matches/:id/balls?since=` (every ball after `since`, no paging), `POST /api/matches/:id/simulate` (admin only; start/stop/reset).
+Verification: unit tests for over counting with wides/no-balls, wickets, innings and cycle ends, run rate; restart mid-over and check seq continues with no gap; endpoint tests (400 bad `since`, 404 unknown match, 401/403 on simulate). | Risk: high
 
-### T-006: Balls endpoint and matches list
-Requirements: FR-MATCH-01, FR-FEED-01 | Verification: curl `?since=0` and `?since=<last>`; at most 500 balls per response; bad `since` → 400.
+### T-006: merged into T-005 (22 Dec)
 
 ### T-007: WebSocket hub and replay **[YOU: replay]**
 Requirements: FR-RT-01..04 | Depends: T-005
@@ -69,22 +70,22 @@ Verification: 6 quick posts → 5×201 then 429 with Retry-After.
 ## M3 Thu 24: AI (18 points)
 ### T-013: Moderation | FR-CHAT-03 | Acceptance: cheap word-list check first, then LLM classify with a 3 s timeout; on LLM failure allow only if the word list passed. Verification: abusive text → 422, normal → 201.
 
-### T-014: Commentary | FR-AI-01 | Acceptance: ball broadcast first, then LLM line in background → update ball row → send `commentary` message; template fallback; never more than one LLM call in flight per ball. Verification: kill the API key → template lines still appear.
+### T-014: Commentary | FR-AI-01 (brief M6a: one line of **AI** commentary for every ball) | Acceptance: ball broadcast first, then LLM line in background → update ball row → send `commentary` message; template line only as an outage fallback; never more than one LLM call in flight per ball; a call budget that fits the provider's free daily quota (a ball every 2.5 s is about 34,500 a day: decide between AI lines only while fans are watching, batching several balls per call, or a second provider). Verification: kill the API key → template lines still appear; a day's call count stays under the quota.
 
 ### T-015: Ask the match | FR-AI-02..04 | Acceptance: build a facts JSON from SQL (score, overs, run rate, last 12 balls, per-batter and per-bowler totals); prompt: answer only from facts, else say the data doesn't say; temperature 0; 8 s timeout; rate limit 5/min per user.
 Verification: test questions: "What's the score?", "Who has the most runs?", "Who will win?" (refuses), "What did Kohli score?" when not in the match (refuses); 6th question in a minute → 429.
 
 ## M4 Fri 25: UI
 ### T-016: Match page: scoreboard, ball feed, reconnect with last seq, prediction panel, leaderboard.
-### T-017: Chat and Ask panels; loading, empty and error states; works at 360 px width; keyboard reachable.
+### T-017: Chat and Ask panels; loading, empty and error states; works at 360 px width; keyboard reachable; screen-reader basics (labels, focus order, live score in an `aria-live="polite"` region) (brief M7).
 Verification: full journey on your phone in incognito.
 
 ## M5 Sat 26: harden and document
 ### T-018: Contract tests for every [contract] endpoint against the live URL.
-### T-019: README (setup, env names, live link, test accounts), ARCHITECTURE.md, AI usage log.
+### T-019: README.md (setup, `.env.example`, live link, test logins, **feature status**, AI usage log) and **ARCHITECTURE.md at the repo root** with diagram, **data model** (from DB_SCHEMA) and trade-offs (decision log) (brief checklist and declaration).
 ### T-020: Live load test with 50 and 200 clients; fix what breaks.
-### T-021 (if time): G2 innings summary.
+### T-021 (if time): G2 innings summary with 3 highlights.
 
 ## M6 Sun 27
-### T-022 (if all above works): PWA offline scorecard.
-### T-023: Walkthrough rehearsal; final incognito check; **submit by 6 PM**.
+### T-022 (if all above works): a bonus, working live (+30 max): PWA offline scorecard, push notifications for wickets, or voice Ask.
+### T-023: Walkthrough rehearsal (brief topics: reconnect replay, stopping the AI inventing stats, what breaks at 100,000 fans); "What you built, in 3 lines" (what it does, how it's built, what you'd do next; **max 600 characters**; the AI interview starts from it); final incognito check; declaration; **submit by 6 PM** (hard deadline 11:59 PM IST; links lock once submitted; the walkthrough link arrives within 24 h and must be taken within 48 h).

@@ -92,7 +92,8 @@ The simulator saves its state in the same transaction as each ball. The exact sh
 An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it locks the over too.
 
 ## Key queries
-- Replay / feed page: `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq LIMIT 500` (uses the primary key). Repeat with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, this naturally starts at the oldest retained ball (gaps from retention are historical and allowed).
+- Feed (REST, brief: every ball after `since` in one response): `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq` with **no LIMIT** (uses the primary key). Retention keeps this to at most about two cycles of balls.
+- WebSocket replay (internal paging): the same query with `LIMIT 500`, repeated with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, both naturally start at the oldest retained ball (gaps from retention are historical and allowed).
 - Is an over open for predictions: read `cycle, state` from `matches` under `FOR SHARE` (see "Prediction insert"). The lock is decided from `matches.state`, **not** by searching `balls`.
 - Leaderboard (all cycles: points accumulate across match loops): `SELECT u.id, u.name, SUM(p.points), COUNT(*), MIN(p.created_at) FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY 3 DESC, 5 ASC LIMIT 50`.
 

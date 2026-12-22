@@ -1,8 +1,8 @@
 # API spec
 
-> Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, copy it here exactly.
+> Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, it is copied here exactly.
 
-> **Status (v2):** the official brief has not been pasted in yet. Every shape below that is not confirmed by the brief is **our assumption**, not a confirmed requirement. Items marked "check the brief" must be compared against the brief before they are treated as fixed.
+> **Status (v3, 22 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
 
 **Base:** `https://<backend-host>`. JSON everywhere. Auth: `Authorization: Bearer <jwt>`.
 
@@ -10,7 +10,7 @@
 ```json
 { "error": { "code": "VALIDATION_ERROR", "message": "Password must be at least 8 characters" } }
 ```
-Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_REJECTED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces).
+Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_REJECTED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only 422 for moderated chat; the other status codes are ours (ASSUMPTION: standard HTTP meanings).
 
 **Match status values:** `"live" | "stopped"`, the same in the database, the matches list and the simulate response.
 
@@ -20,36 +20,47 @@ Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDD
 Auth: none
 Success: 200 `{"status":"ok"}`. Exactly this body.
 
-### POST /api/auth/signup  **[contract]**  (FR-AUTH-01)
+### POST /api/auth/signup  **[contract]**  (FR-AUTH-01, brief M1)
 Auth: none
 Request: `{ "email": string, "password": string (≥8), "name": string (1–50) }`
-Success: 201 `{ "token": "...", "user": { "id", "email", "name", "role" } }`
-Validation (ours, check the brief): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409.
+Success: 201 `{ "token": "...", "user": { "id", "email", "name", "role" } }` (ASSUMPTION: 201; the brief gives the body, not the status code)
+Validation (ours): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409.
 Errors: 400 VALIDATION_ERROR, 409 EMAIL_TAKEN, 429 RATE_LIMITED
-Rate limit: 10 requests/minute per IP
+Rate limit: see "Auth rate limit" below.
 
-### POST /api/auth/login  **[contract]**  (FR-AUTH-02)
+### POST /api/auth/login  **[contract]**  (FR-AUTH-02, brief M1)
 Auth: none
 Request: `{ "email": string, "password": string }`
 Success: 200 same shape as signup
-Validation (ours, check the brief): `email` is trimmed; `password` at most 72 bytes (same reason as signup). No format check: a wrong value just gets 401.
+Validation (ours): `email` is trimmed; `password` at most 72 bytes (same reason as signup). No format check: a wrong value just gets 401.
 Errors: 400, 401 INVALID_CREDENTIALS, 429 RATE_LIMITED
-Rate limit: 10 requests/minute per IP
+Rate limit: see below.
 
-**Auth rate limit details (ours):** one sliding 60 s window per client IP, shared by signup and login, counted before validation. 429 responses carry `Retry-After` (seconds). The limit is `AUTH_RATE_LIMIT_MAX` (default 10, the value above; the live server may use a higher value until the brief confirms the number).
+**Auth rate limit (ours; the brief requires none):** one sliding 60 s window per client IP, shared by signup and login, counted before validation. 429 responses carry `Retry-After` (seconds). The limit is `AUTH_RATE_LIMIT_MAX` per minute: default 10, **120 on the live server**, so a test suite that creates many users from one machine is not blocked.
 
-### GET /api/matches  **[contract]**  (FR-MATCH-01)
+### GET /api/matches  **[contract: path]**  (FR-MATCH-01)
 Auth: none
-Success: 200 `{ "matches": [ { "id": "demo", "teamA", "teamB", "status": "live" | "stopped", "innings", "score": { "runs", "wickets", "overs": "3.4" }, "lastSeq" } ] }`
-(Check the brief: if it wants a bare array, use that.)
+Success: 200, a JSON **array** of matches. The brief says "list of matches" without a wrapper object, so it is a bare array (ASSUMPTION; the match fields are ours):
+```json
+[
+  {
+    "id": "demo", "teamA": "India", "teamB": "Australia",
+    "status": "live", "cycle": 3, "innings": 1, "battingTeam": "India",
+    "score": { "runs": 27, "wickets": 1, "overs": "2.4", "runRate": 10.13 },
+    "target": null, "lastSeq": 1042
+  }
+]
+```
+- `innings`, `battingTeam` and `score` describe the innings in progress: the one the next delivery belongs to. Right after an innings ends they show the next innings at 0/0.
+- `target`: in innings 2, the runs needed to win (first-innings total + 1); in innings 1, `null`.
+- `score.runRate`: see the Ball object rules below.
 
-### GET /api/matches/:id/balls?since=<seq>  **[contract]**  (FR-FEED-01)
+### GET /api/matches/:id/balls?since=<seq>  **[contract]**  (FR-FEED-01, brief M2)
 Auth: none
-Query: `since` integer ≥ 0, default 0. Returns balls with `seq > since`, ascending by seq, **at most 500 per response**.
-Paging: to catch up, the client uses the last received `seq` as the next `since` and repeats until a response has fewer than 500 balls.
-If `since` is older than the oldest retained ball, the response starts at the oldest retained ball.
-Success: 200 `{ "balls": [ Ball ] }`
-Errors: 400 (since not an integer), 404 match not found
+Query: `since` integer ≥ 0, default 0.
+Success: 200 `{ "balls": [ Ball ] }`: **every** stored ball with `seq > since`, ascending by seq, in **one response, with no paging** (brief: "every ball after seq").
+Retention keeps the current and previous cycle (at most about 130 balls), so the response stays small. If `since` is older than the oldest retained ball, the list starts at the oldest retained ball (ASSUMPTION: the brief leaves this open).
+Errors: 400 VALIDATION_ERROR (`since` is not a non-negative integer), 404 NOT_FOUND (unknown match)
 
 **Ball object** (same in REST and WebSocket):
 ```json
@@ -58,21 +69,25 @@ Errors: 400 (since not an integer), 404 match not found
   "over": 3, "ballInOver": 4, "legal": true,
   "runs": 4, "extras": 0, "extraType": null, "wicket": false,
   "batter": "R. Sharma", "bowler": "M. Starc",
-  "score": { "runs": 27, "wickets": 1, "overs": "2.4" },
-  "commentary": "Driven through cover for four!",
+  "score": { "runs": 27, "wickets": 1, "overs": "2.4", "runRate": 10.13 },
+  "commentary": "M. Starc to R. Sharma, FOUR!",
   "createdAt": "2026-12-22T10:00:00.000Z"
 }
 ```
 Field rules:
+- `seq` is a JSON **integer**, strictly increasing per match, never reset or reused.
 - `over` is **1-based** everywhere (balls, WebSocket, predictions, `over_scored`): over 1 is the first over of an innings.
 - `ballInOver` is 1–6 for legal deliveries. A wide or no-ball has `legal: false` and keeps `ballInOver` equal to the number of legal deliveries already bowled in the over, which can be 0.
 - `runs` is runs off the bat. `extras` is wides, no-balls, byes and leg-byes. Total runs for the delivery = `runs + extras`.
-- `score.overs` uses cricket notation and counts legal deliveries only: `"<completed overs>.<legal balls in the current over>"`. The example above is the 4th legal ball of over 3, so `"2.4"`.
+- `score` is the batting side's score in this innings **after** this delivery (brief M2: correct to the ball).
+- `score.overs` uses cricket notation and counts **legal deliveries only**: `"<completed overs>.<legal balls in the current over>"`. The example above is the 4th legal ball of over 3, so `"2.4"`.
+- `score.runRate` = runs per over over legal deliveries: `runs × 6 / legal balls`, rounded to 2 decimals (27 runs in 2.4 overs = 16 legal balls → 10.13). `null` before the first legal ball of the innings.
+- `commentary` is a template line written when the ball is stored; T-014 replaces it with the AI line.
 
-### WebSocket /ws?matchId=<id>&since=<seq>  **[contract]**  (FR-RT-01..04)
+### WebSocket /ws?matchId=<id>&since=<seq>  **[contract]**  (FR-RT-01..04, brief M3)
 Auth: none to watch.
 Server → client messages:
-- `{ "type": "ball", "seq": 1042, ...Ball }` **[contract: type + seq]**
+- `{ "type": "ball", "seq": 1042, ...Ball }` **[contract: type + integer seq]**
 - `{ "type": "commentary", "seq": 1042, "text": "..." }` (late AI line for a ball already sent)
 - `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }`
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
@@ -80,47 +95,51 @@ Server → client messages:
 Replay on connect (missed balls since `since`, then live):
 1. Subscribe the socket to the match room in buffering mode **before** reading the backlog; live events that arrive meanwhile are buffered.
 2. Fix a replay high-water mark (the match's last seq at that moment).
-3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500.
+3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none).
 4. Flush the buffered balls in seq order, skipping any seq already sent (deduplicate), then switch the socket to live mode.
 
 Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed.
 Historical gaps caused by retention are allowed (if `since` is older than the oldest retained ball, replay starts there). Gaps or duplicates within retained replay and live delivery are not.
 Close codes: 4004 unknown match, 4000 bad params.
 
-### POST /api/matches/:id/predictions  **[contract]**  (FR-PRED-01..03)
+### POST /api/matches/:id/predictions  **[contract]**  (FR-PRED-01..03, brief M4)
 Auth: fan or admin
 Request: `{ "innings": 1|2, "over": int (1-based, 1–5), "bucket": "0-5"|"6-10"|"11+" }`
-Success: 201 `{ "prediction": { "id", "innings", "over", "bucket", "points": null } }`
+Success: 201 `{ "prediction": { "id", "innings", "over", "bucket", "points": null } }` (shape ours)
 Errors: 400 VALIDATION_ERROR, 401, 404, 409 ALREADY_PREDICTED, 409 OVER_LOCKED (the over's first delivery, legal or illegal, has been bowled; or the over or innings is already finished)
-Side effects: insert into predictions (the server fills in the current cycle)
+Side effects: insert into predictions (the server fills in the current cycle; the brief: the client sends nothing for it)
+ASSUMPTIONS: the status codes above; any upcoming over may be predicted (the brief describes predicting "the next over"; ours is a superset); a wide or no-ball as the first delivery counts as "the over starts".
 
-### GET /api/matches/:id/leaderboard  **[contract]**  (FR-LB-01)
+### GET /api/matches/:id/leaderboard  **[contract: path]**  (FR-LB-01, brief M4)
 Auth: none
-Success: 200 `{ "leaderboard": [ { "rank": 1, "userId", "name", "points": 23, "predictions": 5 } ] }`
+Success: 200 `{ "leaderboard": [ { "rank": 1, "userId", "name", "points": 23, "predictions": 5 } ] }` (shape ours: the brief gives none)
 Points accumulate across all cycles of the match.
-(Copy the brief's shape if it gives one.)
 
-### POST /api/matches/:id/chat  **[contract]**  (FR-CHAT-01..03)
+### POST /api/matches/:id/chat  **[contract]**  (FR-CHAT-01..03, brief M5)
 Auth: fan or admin
 Request: `{ "text": string (1–280) }`
-Success: 201 `{ "message": { "id", "user": { "id", "name" }, "text", "createdAt" } }`
-Errors: 400, 401, 404, 422 MESSAGE_REJECTED, 429 RATE_LIMITED (add a `Retry-After` header)
+Success: 201 `{ "message": { "id", "user": { "id", "name" }, "text", "createdAt" } }` (shape ours)
+Errors: 400, 401, 404, 422 MESSAGE_REJECTED (brief: moderation blocks abuse with 422), 429 RATE_LIMITED (add a `Retry-After` header)
 Side effects: insert chat_messages, broadcast `type: "chat"`
-Rate limit: 5 per 10 s per user (checked before moderation)
+Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), checked before moderation
 
 ### GET /api/matches/:id/chat?limit=50  (ours)
 Auth: none. Success: 200 `{ "messages": [...] }` newest last.
 
-### POST /api/matches/:id/ask  **[contract]**  (FR-AI-02..04)
+### POST /api/matches/:id/ask  **[contract]**  (FR-AI-02..04, brief M6b)
 Auth: fan or admin
 Request: `{ "question": string (1–300) }`
 Success: 200 `{ "answer": "..." }`
 Errors: 400, 401, 404, 429 RATE_LIMITED
-Rate limit: 5 requests/minute per authenticated user
+Rate limit (ours): 5 requests/minute per authenticated user
 Notes: on LLM failure or timeout (8 s), still 200 with an honest fallback answer.
 
-### POST /api/matches/:id/simulate  **[contract]**  (FR-SIM-05)
-Auth: admin only (403 for fans)
-Request: `{ "action": "start" | "stop" | "reset" }` (check the brief)
-Success: 200 `{ "status": "live" | "stopped" }` (check the brief)
-`reset` starts a new cycle from innings 1, over 1. Sequence numbers are never reset, and earlier predictions keep their original cycle.
+### POST /api/matches/:id/simulate  **[contract: path, admin only]**  (FR-SIM-05)
+Auth: admin only (401 without a valid token, 403 for fans)
+Request (ours: the brief leaves the body open): `{ "action": "start" | "stop" | "reset" }`. ASSUMPTION: the body is optional and defaults to `start`, so an admin call with no body succeeds.
+- `start`: status `live`; the simulator carries on from where it stopped.
+- `stop`: status `stopped`; no new balls until `start` or `reset`.
+- `reset`: starts a new cycle from innings 1, over 1, with status `live`. Sequence numbers are never reset, earlier predictions keep their original cycle, and predictions for overs not completed in the abandoned cycle stay unscored (void).
+
+Success: 200 `{ "match": <the same object as one entry of GET /api/matches> }`
+Errors: 400 VALIDATION_ERROR (unknown action, or a body that is not an object), 401, 403, 404 NOT_FOUND
