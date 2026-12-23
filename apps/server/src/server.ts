@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { createApp } from './app.js';
+import { createModerator, type Moderator } from './chat/moderation.js';
 import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
 import { DEMO_MATCH } from './db/seed.js';
@@ -34,12 +35,23 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
   socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
+export interface ServerOptions {
+  // Chat moderation. Default: the word list alone. T-013 (Thursday) passes the LLM moderator
+  // in here as createModerator({ llm }); tests pass a fake.
+  moderator?: Moderator;
+}
+
 // Starts one HTTP server that serves both Express routes and the WebSocket upgrade
 // at /ws on the same port.
-export function startServer(config: Config): Promise<RunningServer> {
+export function startServer(
+  config: Config,
+  { moderator = createModerator() }: ServerOptions = {},
+): Promise<RunningServer> {
   // The pool connects lazily: no database connection is made until the first query.
   const pool = createPool(config.databaseUrl);
-  const app = createApp({ config, pool });
+  // Before the app: chat broadcasts through it. Its heartbeat starts only once we listen.
+  const hub = createHub();
+  const app = createApp({ config, pool, hub, moderator });
   const httpServer = createServer(app);
 
   // Bowls for the demo match whether or not anyone is connected. Each tick checks the
@@ -54,7 +66,6 @@ export function startServer(config: Config): Promise<RunningServer> {
       })
     : null;
 
-  const hub = createHub();
   // onBall listeners run after the ball's COMMIT, so fans never hear of a ball the
   // database does not have. Registered before T-014's commentary listener: the ball goes
   // out first, then (after an over's last ball) over_scored and the leaderboard.

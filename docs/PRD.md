@@ -59,8 +59,9 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 
 ### Chat
 - **FR-CHAT-01** (brief M5) A signed-in fan posts a message (1–280 chars). It's stored and broadcast to everyone on the match's WebSocket as `"type":"chat"`.
-- **FR-CHAT-02** At most 5 messages per 10 seconds (brief) per user (ASSUMPTION). The 6th → 429 `RATE_LIMITED` (ours).
-- **FR-CHAT-03** AI moderation (brief): abusive messages are rejected with 422 `MESSAGE_REJECTED` (brief) and not stored or broadcast.
+- **FR-CHAT-02** At most 5 messages per 10 seconds (brief) per user (ASSUMPTION). The 6th → 429 `RATE_LIMITED` with `Retry-After` (ours). Every attempt that passes the body check counts, including one that moderation then blocks.
+- **FR-CHAT-03** AI moderation (brief): abusive messages are rejected with HTTP 422 (brief) and the code `MESSAGE_BLOCKED` (ours), and are not stored or broadcast. A local word list always runs first; the LLM check (T-013) follows with a 3 s timeout, and if the LLM is slow or down, the word list's answer stands.
+- **FR-CHAT-04** (ours) GET /api/matches/:id/chat returns the match's recent messages, newest last (`limit`, default 50, at most 100), for the chat panel.
 
 ### AI
 - **FR-AI-01** (brief M6a) **One line of AI commentary for every ball**, generated from the ball data only. Every ball is stored with a template line (`commentarySource: "template"`, 23 Dec), so no ball is ever without commentary. The AI line is generated after the ball is broadcast, never delays it, and replaces the template line (`"ai"`). Budget (decided 23 Dec): the LLM is called only while at least one fan is connected to the match; otherwise, and whenever the LLM fails, the template line stays. This keeps calls within free quotas: a ball every 2.5 s is about 34,500 balls a day, but nobody watches most of them. Players are invented, so no generated line credits a real cricketer.
@@ -96,7 +97,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 | Auth limit | Ours, not required: `AUTH_RATE_LIMIT_MAX`/min per IP (default 120) |
 | Chat limit | 5 per 10 s (brief) per user (ASSUMPTION) |
 | Ask limit | 5 per min per user |
-| Chat length | 1–280 chars |
+| Chat length | 1–280 characters after trimming (Unicode code points: an emoji is one) |
 | Password | ≥ 8 chars, bcrypt |
 | Token | JWT, 7-day expiry |
 | Ball retention | Keep the current and previous cycle; delete older, only when a new cycle starts (ASSUMPTION: the brief leaves old `since` values open) |

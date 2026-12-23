@@ -10,7 +10,7 @@
 ```json
 { "error": { "code": "VALIDATION_ERROR", "message": "Password must be at least 8 characters" } }
 ```
-Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_REJECTED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only 422 for moderated chat; the other status codes are ours (ASSUMPTION: standard HTTP meanings).
+Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_BLOCKED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only the status 422 for moderated chat (the code names are ours: `MESSAGE_BLOCKED` since 23 Dec); the other status codes are ours (ASSUMPTION: standard HTTP meanings).
 
 **Match status values:** `"live" | "stopped"`, the same in the database, the matches list and the simulate response.
 
@@ -95,7 +95,7 @@ Server → client messages:
 - `{ "type": "ball", "seq": 1042, ...Ball, "sentAt": "2026-12-22T10:00:00.064Z" }` **[contract: type + integer seq]**
   - `sentAt` (ours, 23 Dec): when the server sent the message, on its own clock, in the same format as `createdAt`. It is built once per ball, so every fan of the match gets the same value. `sentAt` minus `createdAt` is the server's share of the delay, measured on one clock. A replayed ball gets the time of the replay. REST balls have no `sentAt`.
 - `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line)
-- `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }`
+- `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }` (sent to the match's fans once the message is stored: the same object as the POST's `message`; never for a blocked message)
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
 - `{ "type": "leaderboard", "leaderboard": [ ... ] }` (ours, T-010): sent after each `over_scored`, with the same entries as `GET /api/matches/:id/leaderboard`. It needs one more query, so it follows a moment later; if that query fails, it is not sent and fans keep the previous leaderboard.
 
@@ -139,14 +139,24 @@ Points accumulate across all cycles of the match. Rules (ours, 23 Dec):
 
 ### POST /api/matches/:id/chat  **[contract]**  (FR-CHAT-01..03, brief M5)
 Auth: fan or admin
-Request: `{ "text": string (1–280) }`
-Success: 201 `{ "message": { "id", "user": { "id", "name" }, "text", "createdAt" } }` (shape ours)
-Errors: 400, 401, 404, 422 MESSAGE_REJECTED (brief: moderation blocks abuse with 422), 429 RATE_LIMITED (add a `Retry-After` header)
-Side effects: insert chat_messages, broadcast `type: "chat"`
-Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), checked before moderation
+Request: `{ "text": string }`: trimmed first, then 1–280 characters (ours: counted as Unicode code points, as the database counts them, so an emoji is one); no NUL character.
+Success: 201 `{ "message": { "id", "user": { "id", "name" }, "text", "createdAt" } }` (shape ours: `id` an integer, `text` as stored (trimmed), `createdAt` ISO 8601 in UTC with milliseconds)
+Errors (ours, 23 Dec), checked in this order:
+1. 401 UNAUTHORIZED: no token, an invalid one, or a valid token whose user no longer exists.
+2. 400 VALIDATION_ERROR: the body. (A body that isn't valid JSON is refused with 400 before the token is checked, as on every route.)
+3. 429 RATE_LIMITED, with a `Retry-After` header (seconds).
+4. 422 MESSAGE_BLOCKED (brief: moderation blocks abuse with HTTP 422; the code is ours).
+5. 404 NOT_FOUND: an unknown match, found when the message is stored, so a flood of messages is refused before any database work.
 
-### GET /api/matches/:id/chat?limit=50  (ours)
-Auth: none. Success: 200 `{ "messages": [...] }` newest last.
+Side effects: insert into chat_messages, then broadcast `type: "chat"` to the match's fans. A blocked message is neither stored nor broadcast.
+Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), a sliding window in the server's memory. Every attempt that passes the body check counts, including one that moderation then blocks or whose match doesn't exist. An attempt refused with 429 doesn't count, so waiting `Retry-After` seconds is always enough.
+Moderation: a word list now (`chat/word-list.ts`). T-013 adds an LLM check after it, with a 3 s timeout; if the LLM is slow or down, the word list's answer stands.
+
+### GET /api/matches/:id/chat?limit=50  (ours, 23 Dec: for the chat panel)
+Auth: none.
+Query: `limit` is optional: digits only, 1–100, default 50, given once.
+Success: 200 `{ "messages": [ ... ] }`: the match's most recent `limit` messages, **newest last**, each the same object as the POST's `message`; `[]` if there are none.
+Errors: 400 VALIDATION_ERROR (a bad `limit`), 404 NOT_FOUND (unknown match)
 
 ### POST /api/matches/:id/ask  **[contract]**  (FR-AI-02..04, brief M6b)
 Auth: fan or admin

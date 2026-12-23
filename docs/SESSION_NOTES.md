@@ -1,8 +1,8 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** T-010 scoring and leaderboard, done (commit "feat: T-010 scoring and leaderboard"; see "T-010 (23 Dec): scoring and leaderboard"). Pushed before it: T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
-**Next exact action (you):** once Render runs the T-010 commit, the live load test (50, then 200 clients). An over's last ball now takes about 6 round trips, so look at those balls in particular.
+**Current task:** fan chat (T-012, plus the moderation hook for T-013), done (commit "feat: chat with rate limit and moderation"; see "Chat (23 Dec)"). Pushed before it: T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Next exact action (you):** once Render runs the T-010 commit or later, the live load test (50, then 200 clients). An over's last ball now takes about 6 round trips, so look at those balls in particular. Thursday: T-013's LLM moderator, passed as `createModerator({ llm })` in `server.ts` (see "Chat (23 Dec)").
 **Still pending for you (listed before T-009; I don't know which are done):** the replay in `apps/server/src/realtime/replay.ts` (design in the comment above `replayMissed`); the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
 
 ## Decisions (23 Dec, yours)
@@ -267,6 +267,41 @@ Done in two sessions: the first stopped part-way at your request, and this secti
 - The latency of an over's last ball on the live host. With scoring it takes about 6 round trips (BEGIN, SELECT … FOR UPDATE, the ball, the run total, claim-and-score, COMMIT): roughly 380 ms at the 63 ms measured earlier, against one round trip for other balls. The live load test will show it.
 - `close()` doesn't wait for a leaderboard query in flight; at shutdown that query may fail and log one "Leaderboard broadcast failed" line.
 
+## Chat (23 Dec): T-012, plus the moderation hook for T-013
+
+Paths below are under `apps/server/src`. No schema change: `chat_messages` has existed since migration 001.
+
+**Built (test-first):**
+- `POST /api/matches/:id/chat` (`chat/routes.ts`). Checks in your order: `requireAuth` (401), body (400), rate limit (429 with `Retry-After`), moderation (422 `MESSAGE_BLOCKED`), then the insert (404 for an unknown match) and 201 `{ message }`. Once the insert has returned, the hub broadcasts `{ "type": "chat", ...message }` to that match's fans.
+- `chat/schemas.ts` (pure): `text` trimmed, then 1–280 characters counted as Postgres counts them (code points: an emoji is one), no NUL character. `?limit` for GET: 1–100, default 50.
+- Rate limit: T-003's `createSlidingWindowLimiter`, 5 per 10 s per user id, called in the handler after validation through the new `enforceRateLimit` (`rate-limit/middleware.ts`, sharing the 429 with the auth middleware).
+- `chat/moderation.ts`: the `Moderator` interface (`moderate(text, signal?)` → `'allow' | 'block'`) and `createModerator({ llm?, timeoutMs = 3000 })`. The word list runs first and its block is final. Otherwise the LLM decides, if it answers within the timeout; when it is slow or fails, the text is allowed (the word list passed it), with one log line (error type and code only), and the LLM's request is aborted through the signal.
+- `chat/word-list.ts` (pure): whole words and word starts, as written and with look-alikes (b1tch, $lut), accents and full-width letters. Names and ordinary words that look like abuse are left out (Dick, Randi, "niggle"); spaced-out letters and other scripts are left to the LLM.
+- `chat/queries.ts`: one `INSERT ... SELECT FROM matches` (no row = 404) joined to users for the name; 23503 on `chat_messages_user_id_fkey` → 401, as for predictions. GET reads newest first and reverses in code; only an empty result checks that the match exists.
+- `GET /api/matches/:id/chat?limit=50` (ours): newest last, no sign-in, 400 for a bad limit, 404 for an unknown match.
+- `server.ts`: the hub is created before the app (chat broadcasts through it). `startServer(config, { moderator })` defaults to `createModerator()`, the word list alone: that is where Thursday's LLM goes.
+- `app.test.ts`: 30 s timeout (it cold-imports the whole server).
+- `realtime/replay.ts`, `realtime/connection.ts`, `auth/middleware.ts` and `hub.ts` are untouched; `hub.broadcast` from T-010 was enough.
+
+**Decisions I made (in API_SPEC, PRD, ARCHITECTURE rows 25 and 26):**
+1. "Every attempt counts": an attempt that passes the limit counts whatever happens next (blocked, unknown match). An invalid body never reaches the limit, and a refused (429) attempt doesn't extend the block: that was the limiter's rule since T-003, so waiting `Retry-After` is always enough.
+2. 404 comes last, at the insert: rate limit and moderation run before any database work.
+3. The 422 code is `MESSAGE_BLOCKED`, as you asked. The docs had `MESSAGE_REJECTED` tagged "(brief)", but the brief fixes only the status 422 (checked in `BRIEF.local.md`), so the rename is safe.
+4. The word list's block is final, so the LLM can add blocks but never lift one (TASKS T-013: "word-list check first").
+
+**Tests:** `chat/word-list.test.ts` (12 blocked, 10 allowed, 1 known limit), `chat/moderation.test.ts` (fake LLMs: blocks without asking, the LLM's verdict, timeout with fake timers and abort, failure, a throwing moderator, no timer left), `chat/schemas.test.ts`, and `chat/chat.integration.test.ts` (18, real server and test database, a fake moderator that blocks "BLOCKME"): 201 and the stored row; 401 first; 400 before 429, refused bodies don't count; the 6th attempt 429 with `Retry-After`, before moderation, a blocked one counting; per user; 422 neither stored nor broadcast; 404; a deleted user 401; the WebSocket `chat` message only to that match's fans, equal to the POST's `message`; GET newest last, `?limit`, same objects as POST, empty list, 400s, 404.
+
+**Verification (real output, 23 Dec):**
+- RED first: the 3 pure test files failed on missing modules, the 18 integration tests on 404 (no route), `app.test.ts` on the missing `chat/moderation.js`.
+- Mutation check: with the rate limit moved after moderation, the "6th attempt" test fails. File restored byte for byte.
+- I had written that `INSERT ... SELECT` needs `$2::uuid, $3::text`; without the casts the insert test still passed (Postgres takes the types from the target columns), so the casts and that comment were removed.
+- From the root: typecheck and lint exit 0 (Prettier fixed 3 new files); server build exit 0; `npm test`: server **45 files, 590 passed, 0 skipped** (was 41 and 514), web 2 files, 10 passed.
+- The web build did not run: a `next dev` I didn't start (PID 24252, from 21:27) holds the web app's build lock, and I left it running. This commit doesn't touch `apps/web`.
+
+**Not mine, left alone:** web app files (`apps/web/src/app/feed.ts`, `match.ts`, fonts, `page.tsx`, `layout.tsx`, `vitest.config.mts` and others) were staged in git when I started. They are not in this commit and are still staged.
+
+**Not verified:** anything on Supabase, Render or Vercel; the LLM moderator (Thursday).
+
 ---
 
 ## Status
@@ -289,7 +324,8 @@ Done in two sessions: the first stopped part-way at your request, and this secti
 | Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally, pushed | `33bebea` |
 | Ball latency (one statement per ball), `sentAt`, admin password reset | Done, verified locally, pushed | `36aeb50` |
 | T-009 predictions (lock designed by you) | Done, verified locally, pushed | `7c408fc` |
-| T-010 scoring and leaderboard (T-011 merged in) | Done, verified locally | `feat: T-010 scoring and leaderboard` |
+| T-010 scoring and leaderboard (T-011 merged in) | Done, verified locally, pushed | `e7a167a` |
+| Chat: T-012, moderation hook for T-013, GET chat | Done, verified locally (web build blocked by a running `next dev`) | `feat: chat with rate limit and moderation` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
