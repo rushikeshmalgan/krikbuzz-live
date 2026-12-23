@@ -2,7 +2,7 @@
 
 > Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, it is copied here exactly.
 
-> **Status (v3, 22 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
+> **Status (v3, 22 Dec; T-005 built 23 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
 
 **Base:** `https://<backend-host>`. JSON everywhere. Auth: `Authorization: Bearer <jwt>`.
 
@@ -36,7 +36,7 @@ Validation (ours): `email` is trimmed; `password` at most 72 bytes (same reason 
 Errors: 400, 401 INVALID_CREDENTIALS, 429 RATE_LIMITED
 Rate limit: see below.
 
-**Auth rate limit (ours; the brief requires none):** one sliding 60 s window per client IP, shared by signup and login, counted before validation. 429 responses carry `Retry-After` (seconds). The limit is `AUTH_RATE_LIMIT_MAX` per minute: default 10, **120 on the live server**, so a test suite that creates many users from one machine is not blocked.
+**Auth rate limit (ours; the brief requires none):** one sliding 60 s window per client IP, shared by signup and login, counted before validation. 429 responses carry `Retry-After` (seconds). The limit is `AUTH_RATE_LIMIT_MAX` per minute: **default 120** (decided 23 Dec), so a test suite that creates many users from one machine is not blocked even if the variable is forgotten on a new host. Our own tests set a lower value to reach the limit quickly.
 
 ### GET /api/matches  **[contract: path]**  (FR-MATCH-01)
 Auth: none
@@ -82,13 +82,13 @@ Field rules:
 - `score` is the batting side's score in this innings **after** this delivery (brief M2: correct to the ball).
 - `score.overs` uses cricket notation and counts **legal deliveries only**: `"<completed overs>.<legal balls in the current over>"`. The example above is the 4th legal ball of over 3, so `"2.4"`.
 - `score.runRate` = runs per over over legal deliveries: `runs × 6 / legal balls`, rounded to 2 decimals (27 runs in 2.4 overs = 16 legal balls → 10.13). `null` before the first legal ball of the innings.
-- `commentary` is a template line written when the ball is stored; T-014 replaces it with the AI line.
+- `commentary` is `null` when the ball is stored and broadcast. The commentary hook (T-014) then writes the line, **after** the broadcast so it never delays the ball (decided 23 Dec): the AI line while at least one fan is connected to the match, otherwise a template line. The WebSocket `commentary` message carries which one it was.
 
 ### WebSocket /ws?matchId=<id>&since=<seq>  **[contract]**  (FR-RT-01..04, brief M3)
 Auth: none to watch.
 Server → client messages:
 - `{ "type": "ball", "seq": 1042, ...Ball }` **[contract: type + integer seq]**
-- `{ "type": "commentary", "seq": 1042, "text": "..." }` (late AI line for a ball already sent)
+- `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" | "template" }` (the line for a ball already sent; `source` decided 23 Dec)
 - `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }`
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
 
@@ -139,7 +139,7 @@ Auth: admin only (401 without a valid token, 403 for fans)
 Request (ours: the brief leaves the body open): `{ "action": "start" | "stop" | "reset" }`. ASSUMPTION: the body is optional and defaults to `start`, so an admin call with no body succeeds.
 - `start`: status `live`; the simulator carries on from where it stopped.
 - `stop`: status `stopped`; no new balls until `start` or `reset`.
-- `reset`: starts a new cycle from innings 1, over 1, with status `live`. Sequence numbers are never reset, earlier predictions keep their original cycle, and predictions for overs not completed in the abandoned cycle stay unscored (void).
+- `reset`: starts a new cycle from innings 1, over 1, with status `live`. Sequence numbers are never reset, earlier predictions keep their original cycle, and predictions for overs not completed in the abandoned cycle stay unscored (void). Retention runs as at a natural new cycle (balls older than the previous cycle are deleted).
 
 Success: 200 `{ "match": <the same object as one entry of GET /api/matches> }`
 Errors: 400 VALIDATION_ERROR (unknown action, or a body that is not an object), 401, 403, 404 NOT_FOUND

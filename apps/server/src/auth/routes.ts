@@ -9,7 +9,7 @@ import { loginSchema, signupSchema } from './schemas.js';
 import { signAccessToken } from './tokens.js';
 import { createFan, findUserByCredentials, type PublicUser } from './users.js';
 
-// The limit per window comes from AUTH_RATE_LIMIT_MAX (default 10, as in API_SPEC).
+// The limit per window comes from AUTH_RATE_LIMIT_MAX (default 120, as in API_SPEC).
 export const AUTH_RATE_LIMIT_WINDOW_MS = 60_000;
 
 function authResponse(user: PublicUser, jwtSecret: string): { token: string; user: PublicUser } {

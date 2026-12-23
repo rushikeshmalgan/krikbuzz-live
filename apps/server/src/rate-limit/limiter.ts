@@ -1,5 +1,5 @@
 // Sliding-window rate limiter (pure: no timers, no I/O; the clock is injectable).
-// Reused for auth (10/min per IP), chat (5/10 s per user) and Ask (5/min per user).
+// Reused for auth (AUTH_RATE_LIMIT_MAX/min per IP), chat (5/10 s per user) and Ask (5/min per user).
 //
 // For each key we keep the times of its recent *allowed* hits. A hit is allowed
 // if fewer than `limit` of them are newer than `windowMs`. Refused hits are not

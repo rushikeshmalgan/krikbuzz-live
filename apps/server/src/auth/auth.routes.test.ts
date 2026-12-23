@@ -7,9 +7,12 @@ import { TEST_ENV } from '../testing/env.js';
 
 let server: RunningServer;
 
+// The limit is set explicitly (the default is 120), so the tests below can reach it quickly.
+const RATE_LIMITED_ENV = { ...TEST_ENV, AUTH_RATE_LIMIT_MAX: '10' };
+
 // A fresh server per test means a fresh rate limiter per test.
 beforeEach(async () => {
-  server = await startServer({ ...loadConfig(TEST_ENV), port: 0 });
+  server = await startServer({ ...loadConfig(RATE_LIMITED_ENV), port: 0 });
 });
 
 afterEach(async () => {
@@ -111,7 +114,7 @@ describe('POST /api/auth/login validation', () => {
   });
 });
 
-describe('auth rate limit: 10 requests per minute per IP, shared by signup and login', () => {
+describe('auth rate limit (AUTH_RATE_LIMIT_MAX=10): per IP, shared by signup and login', () => {
   it('refuses the 11th request with 429 RATE_LIMITED and a Retry-After header', async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 10; i += 1) {
@@ -158,7 +161,7 @@ describe('auth rate limit settings from the environment', () => {
   // Replaces the default server from beforeEach with one built from these variables.
   async function restartWith(env: Record<string, string>): Promise<void> {
     await server.close();
-    server = await startServer({ ...loadConfig({ ...TEST_ENV, ...env }), port: 0 });
+    server = await startServer({ ...loadConfig({ ...RATE_LIMITED_ENV, ...env }), port: 0 });
   }
 
   it('uses AUTH_RATE_LIMIT_MAX as the per-minute limit', async () => {

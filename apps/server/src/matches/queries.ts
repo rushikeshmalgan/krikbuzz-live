@@ -1,0 +1,81 @@
+// SQL for the matches routes (parameterised only).
+import type { Pool } from 'pg';
+import type { SimulateAction } from './schemas.js';
+import {
+  BALL_COLUMNS,
+  MATCH_COLUMNS,
+  toBall,
+  toMatchSummary,
+  type Ball,
+  type BallRow,
+  type MatchRow,
+  type MatchSummary,
+} from './views.js';
+
+export async function listMatches(pool: Pool): Promise<MatchSummary[]> {
+  const { rows } = await pool.query<MatchRow>(`SELECT ${MATCH_COLUMNS} FROM matches ORDER BY id`);
+  return rows.map(toMatchSummary);
+}
+
+// null = unknown match. Every ball after `since`, in one response with no LIMIT
+// (brief: "every ball after seq"); retention keeps this to about two cycles of balls.
+export async function ballsSince(
+  pool: Pool,
+  matchId: string,
+  since: number,
+): Promise<Ball[] | null> {
+  const match = await pool.query('SELECT 1 FROM matches WHERE id = $1', [matchId]);
+  if (match.rowCount === 0) {
+    return null;
+  }
+  const { rows } = await pool.query<BallRow>(
+    `SELECT ${BALL_COLUMNS} FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq`,
+    [matchId, since],
+  );
+  return rows.map(toBall);
+}
+
+// null = unknown match. The UPDATE locks the match row, so a simulator tick in progress
+// finishes first and the next tick (SELECT ... FOR UPDATE) sees the new status or state.
+export async function applySimulateAction(
+  pool: Pool,
+  matchId: string,
+  action: SimulateAction,
+): Promise<MatchSummary | null> {
+  if (action !== 'reset') {
+    const status = action === 'start' ? 'live' : 'stopped';
+    const { rows } = await pool.query<MatchRow>(
+      `UPDATE matches SET status = $2, updated_at = now() WHERE id = $1 RETURNING ${MATCH_COLUMNS}`,
+      [matchId, status],
+    );
+    const row = rows[0];
+    return row === undefined ? null : toMatchSummary(row);
+  }
+
+  // Reset: a new cycle from innings 1, over 1 ('{}' = fresh state). last_seq is untouched,
+  // so seq keeps counting. Predictions keep their old cycle; unscored ones stay void.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query<MatchRow>(
+      `UPDATE matches SET status = 'live', cycle = cycle + 1, state = '{}', updated_at = now()
+       WHERE id = $1 RETURNING ${MATCH_COLUMNS}`,
+      [matchId],
+    );
+    const row = rows[0];
+    if (row !== undefined) {
+      // Same retention rule as a natural new cycle: keep the previous and current cycle.
+      await client.query('DELETE FROM balls WHERE match_id = $1 AND cycle < $2', [
+        matchId,
+        row.cycle - 1,
+      ]);
+    }
+    await client.query('COMMIT');
+    return row === undefined ? null : toMatchSummary(row);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}

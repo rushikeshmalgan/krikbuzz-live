@@ -31,7 +31,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
   - Wrong email or password → 401 `INVALID_CREDENTIALS` (the same message for both).
 - **FR-AUTH-03** Protected routes need `Authorization: Bearer <token>`. Missing or invalid → 401. Wrong role → 403.
 - **FR-AUTH-04** Users have role `fan` or `admin`. Admin is set by seed or env, never by signup.
-- **FR-AUTH-05** (ours; the brief requires no auth rate limit) Signup and login are limited per IP to `AUTH_RATE_LIMIT_MAX` requests per minute (default 10; 120 on the live server so test suites aren't blocked). Over the limit → 429 `RATE_LIMITED`.
+- **FR-AUTH-05** (ours; the brief requires no auth rate limit) Signup and login are limited per IP to `AUTH_RATE_LIMIT_MAX` requests per minute (default 120 since 23 Dec, so test suites aren't blocked even if the variable is forgotten). Over the limit → 429 `RATE_LIMITED`.
 
 ### Matches and live feed
 - **FR-MATCH-01** GET /api/matches returns the list of matches as a JSON array (ASSUMPTION: the brief says "list of matches"), including `demo`. Match status is `live` or `stopped`.
@@ -63,7 +63,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 - **FR-CHAT-03** AI moderation (brief): abusive messages are rejected with 422 `MESSAGE_REJECTED` (brief) and not stored or broadcast.
 
 ### AI
-- **FR-AI-01** (brief M6a) **One line of AI commentary for every ball**, generated from the ball data only. It's generated in the background and never delays the ball broadcast. A template line is stored with the ball and is only an outage fallback (LLM down, slow or out of quota). Quota warning: a ball every 2.5 s is about 34,500 balls a day, more than free LLM tiers allow per day; T-014 must budget calls (see SESSION_NOTES, brief comparison).
+- **FR-AI-01** (brief M6a) **One line of AI commentary for every ball**, generated from the ball data only. It's generated after the ball is broadcast and never delays it. Budget (decided 23 Dec): the LLM is called only while at least one fan is connected to the match; otherwise, and whenever the LLM fails, the line is a template one, marked `"source": "template"` (AI lines `"ai"`). This keeps calls within free quotas: a ball every 2.5 s is about 34,500 balls a day, but nobody watches most of them.
 - **FR-AI-02** (brief M6b) POST /api/matches/:id/ask {question} → `{"answer": "..."}`. Answers use only facts pulled from the database for that match and never invent a number.
 - **FR-AI-03** If the data can't answer the question (predictions about the future, other matches, players not in this match, opinions), the AI says so plainly instead of guessing.
 - **FR-AI-04** Ask is limited to 5 requests per minute per signed-in user (429 `RATE_LIMITED`) and times out after 8 s with a polite message.
@@ -93,7 +93,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 | Unbowled overs | Predictions for overs never bowled (innings ended early) are void: points stay NULL, excluded from the leaderboard, no penalty |
 | Leaderboard | All cycles; points accumulate |
 | Reset | New cycle from innings 1, over 1; seq never resets or is reused |
-| Auth limit | Ours, not required: `AUTH_RATE_LIMIT_MAX`/min per IP (default 10, live 120) |
+| Auth limit | Ours, not required: `AUTH_RATE_LIMIT_MAX`/min per IP (default 120) |
 | Chat limit | 5 per 10 s (brief) per user (ASSUMPTION) |
 | Ask limit | 5 per min per user |
 | Chat length | 1–280 chars |

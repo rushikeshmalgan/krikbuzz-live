@@ -35,7 +35,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('auth routes (TEST_DATA
 
   beforeEach(async () => {
     await pool.query('TRUNCATE predictions, chat_messages, users CASCADE');
-    // A new client IP per test keeps the 10/min auth limit out of these tests.
+    // A new client IP per test keeps the per-IP auth limit out of these tests.
     clientNumber += 1;
   });
 

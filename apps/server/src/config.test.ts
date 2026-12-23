@@ -40,7 +40,8 @@ describe('loadConfig', () => {
       corsOrigins: ['http://localhost:3000'],
       trustProxyHops: 1,
       logProxyChain: false,
-      authRateLimitMax: 10,
+      authRateLimitMax: 120,
+      simulator: { enabled: true, intervalMs: 2500 },
       llm: null,
     });
   });
@@ -88,6 +89,10 @@ describe('loadConfig', () => {
     ['LOG_PROXY_CHAIN', 'maybe'],
     ['AUTH_RATE_LIMIT_MAX', '0'],
     ['AUTH_RATE_LIMIT_MAX', 'ten'],
+    ['SIM_INTERVAL_MS', '9'],
+    ['SIM_INTERVAL_MS', '3001'],
+    ['SIM_INTERVAL_MS', '2.5'],
+    ['SIM_ENABLED', 'sometimes'],
   ])('rejects an invalid %s (%s)', (name, value) => {
     expect(configErrorFor(withEnv({ [name]: value }))).toContain(name);
   });
@@ -166,7 +171,18 @@ describe('deployment settings', () => {
     expect(loadConfig(withEnv({ LOG_PROXY_CHAIN: 'false' })).logProxyChain).toBe(false);
   });
 
-  it('reads AUTH_RATE_LIMIT_MAX; the default stays 10 as in API_SPEC', () => {
-    expect(loadConfig(withEnv({ AUTH_RATE_LIMIT_MAX: '120' })).authRateLimitMax).toBe(120);
+  it('reads AUTH_RATE_LIMIT_MAX; the default is 120 (the brief requires no auth limit)', () => {
+    expect(loadConfig(withEnv({ AUTH_RATE_LIMIT_MAX: '10' })).authRateLimitMax).toBe(10);
+    expect(loadConfig(validEnv).authRateLimitMax).toBe(120);
+  });
+
+  it('reads SIM_INTERVAL_MS (10 to 3000; the brief wants a ball at least every 3 s)', () => {
+    expect(loadConfig(withEnv({ SIM_INTERVAL_MS: '20' })).simulator.intervalMs).toBe(20);
+    expect(loadConfig(withEnv({ SIM_INTERVAL_MS: '3000' })).simulator.intervalMs).toBe(3000);
+  });
+
+  it('reads SIM_ENABLED as a boolean, on by default (tests turn it off)', () => {
+    expect(loadConfig(withEnv({ SIM_ENABLED: 'false' })).simulator.enabled).toBe(false);
+    expect(loadConfig(validEnv).simulator.enabled).toBe(true);
   });
 });

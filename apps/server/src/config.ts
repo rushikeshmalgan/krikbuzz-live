@@ -19,6 +19,8 @@ export interface Config {
   logProxyChain: boolean;
   // Signup + login requests allowed per IP per minute.
   authRateLimitMax: number;
+  // The demo match's ball loop. Off in tests, which drive the simulator themselves.
+  simulator: { enabled: boolean; intervalMs: number };
   // null means "no LLM configured": AI features use their template fallbacks.
   llm: LlmConfig | null;
 }
@@ -75,7 +77,12 @@ const envSchema = z
     CORS_ORIGIN: originList,
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(1),
     LOG_PROXY_CHAIN: z.stringbool().default(false),
-    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+    // 120, not 10: the brief requires no auth limit, and its test suite may create many
+    // users from one machine. A forgotten variable on a new host must not fail those tests.
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
+    // At least one ball every 3 s (brief); as low as 10 ms so tests can run fast loops.
+    SIM_INTERVAL_MS: z.coerce.number().int().min(10).max(3000).default(2500),
+    SIM_ENABLED: z.stringbool().default(true),
     LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),
@@ -138,6 +145,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     logProxyChain: parsed.LOG_PROXY_CHAIN,
     authRateLimitMax: parsed.AUTH_RATE_LIMIT_MAX,
+    simulator: { enabled: parsed.SIM_ENABLED, intervalMs: parsed.SIM_INTERVAL_MS },
     llm,
   };
 }

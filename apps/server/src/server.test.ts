@@ -10,6 +10,7 @@ const validEnv = {
   ADMIN_EMAIL: 'admin@example.com',
   ADMIN_PASSWORD: 'admin-password',
   CORS_ORIGIN: 'http://localhost:3000',
+  SIM_ENABLED: 'false',
 };
 
 let server: RunningServer | undefined;
@@ -48,6 +49,12 @@ function rejectedUpgradeStatus(url: string): Promise<number> {
 }
 
 describe('HTTP server', () => {
+  it('has no simulator when SIM_ENABLED=false (as in tests)', async () => {
+    const running = await start();
+
+    expect(running.simulator).toBeNull();
+  });
+
   it('GET /api/health returns 200 with exactly {"status":"ok"}', async () => {
     const { port } = await start();
 

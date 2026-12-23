@@ -84,10 +84,16 @@ CREATE INDEX chat_match_idx ON chat_messages (match_id, created_at DESC);
 The demo match loops forever, so "innings 1, over 3" happens again every cycle. Predictions and scoring are keyed by cycle, so a prediction from the last loop can't block or score in this one. The API body stays `{innings, over, bucket}` as the contract says; the server fills in the current cycle. `/simulate reset` also starts a new cycle (innings 1, over 1); seq keeps counting up and earlier predictions keep their original cycle.
 
 ## Match state (`matches.state`)
-The simulator saves its state in the same transaction as each ball. The exact shape is finalised in T-005, but it must at least let the prediction lock check tell an **upcoming** over from one **already in progress**:
-- `innings`: the innings the next delivery belongs to.
+The simulator saves its state in the same transaction as each ball (shape final since T-005, `src/sim/engine.ts` `SimState`). It describes the **next** delivery's situation:
+- `innings`: the innings the next delivery belongs to (1 or 2).
 - `over`: the over (1-based) the next delivery belongs to.
-- `deliveriesInOver`: deliveries already bowled in that over, legal **or illegal**. `0` means the over has not started.
+- `legalBallsInOver`: legal balls already bowled in that over (0–5).
+- `deliveriesInOver`: deliveries already bowled in that over, legal **or illegal**. `0` means the over has not started (the T-009 lock reads this).
+- `runs`, `wickets`: the batting side's score in this innings.
+- `striker`, `nonStriker`, `nextBatter`: positions in the batting order.
+- `firstInningsRuns`: `null` in innings 1; the first-innings total in innings 2 (target = this + 1).
+
+`'{}'` means "a new cycle starts here" (the seed and `/simulate reset` write it). Any other value must be a complete state: a damaged one makes the tick fail and log, never silently restart the match.
 
 An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it locks the over too.
 
@@ -100,11 +106,14 @@ An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it lo
 ## Insert a ball (one atomic transaction, scoring included)
 ```sql
 BEGIN;
--- 1. Next seq and the new simulator state. The UPDATE takes the match row lock,
---    so a seq can never be issued twice.
-UPDATE matches SET last_seq = last_seq + 1, state = $state, updated_at = now()
+-- 0. Lock the match row and read the state (T-005). A second simulator (deploy overlap)
+--    or /simulate waits here, so the state can't be read twice and forked.
+--    status = 'stopped' or no row: COMMIT, store nothing.
+SELECT team_a, team_b, status, cycle, overs_per_innings, state FROM matches WHERE id = $1 FOR UPDATE;
+-- 1. Next seq, the new simulator state and (after innings 2) the next cycle.
+UPDATE matches SET last_seq = last_seq + 1, cycle = $cycle, state = $state, updated_at = now()
   WHERE id = $1 RETURNING last_seq;
--- 2. The ball itself, with that seq.
+-- 2. The ball itself, with that seq (commentary NULL: written after the broadcast, T-014).
 INSERT INTO balls (...) VALUES (..., <that last_seq>, ...);
 -- 3. Only if this ball completes an over (the 6th legal ball, or the innings ends mid-over):
 --    total runs for the over, extras included.
@@ -150,6 +159,6 @@ COMMIT;
 A prediction can therefore never succeed after the first ball of its over. Share locks don't conflict with each other, so many predictions can run at the same time.
 
 ## Retention
-At the start of each new cycle: `DELETE FROM balls WHERE match_id=$1 AND cycle < $current - 1`. A ball every 2.5 s is about 35,000 rows a day, so this keeps the database far under Supabase's free 500 MB.
+At the start of each new cycle (in the transaction of the cycle's last ball, and in `/simulate reset`): `DELETE FROM balls WHERE match_id=$1 AND cycle < $current - 1`. A ball every 2.5 s is about 35,000 rows a day, so this keeps the database far under Supabase's free 500 MB.
 
 Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed. Sequence numbers are never reset or reused, so deleted seqs simply leave a historical gap before the oldest retained ball.

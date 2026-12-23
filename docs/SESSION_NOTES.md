@@ -1,20 +1,41 @@
 # Session notes
 
-**Date:** Tue 22 Dec 2026 (session stopped on request; see Handover)
-**Current task:** T-005, designed but not started in code. Nothing deployed.
-**Next exact action:** T-005 test-first (engine unit tests first); review the ASSUMPTIONS in "Brief comparison"; the T-004 dashboard steps.
+**Date:** Wed 23 Dec 2026
+**Current task:** T-005 done and committed locally (`feat: T-005 simulator and matches endpoints`), not pushed: waiting for your OK. Nothing deployed.
+**Next exact action:** your review of T-005 and the push; then the T-004 dashboard steps (deploy), then T-007 (WebSocket hub; you write the replay).
 
-## Handover (22 Dec)
-- **Done:** PART 1. The brief is compared with API_SPEC, PRD, DB_SCHEMA and TASKS; the docs follow it; every mismatch, most costly first, is under "Brief comparison". Committed as `docs: align spec with official brief` (local, not pushed).
-- **Half-done:** T-005 is designed, not coded: no T-005 files exist, so nothing is left uncommitted. Design to carry over:
-  - Pure engine `src/sim/engine.ts`: `bowl(state, outcome, setup)` returns the ball, the next state and flags (over, innings, match complete). Outcomes are injected, so tests script wides, no-balls and wickets exactly.
-  - State JSON: `{ innings, over, legalBallsInOver, deliveriesInOver, runs, wickets, striker, nonStriker, nextBatter, firstInningsRuns }`; `{}` means a fresh cycle; `cycle` stays in its column.
-  - Each ball is one transaction: `SELECT status, cycle, state ... FOR UPDATE` on the match row first (so two overlapping instances can't fork the state, and `/simulate` works through the database), then bump `last_seq`, insert the ball, save the state, run the scoring hook when an over completes, run retention when a cycle ends. Listeners run after commit, for the hub.
-  - Scoring hook: inside the over-ending ball's transaction, a no-op until scoring is built. TASKS calls scoring T-010 (your message said T-007, which TASKS uses for the WebSocket hub).
-  - Config: `SIM_INTERVAL_MS` (default 2500, max 3000) and `SIM_ENABLED` (default true, off in test environments).
-  - Endpoints exactly as API_SPEC v3: bare array, no paging, simulate defaults to `start`.
-- **Tests:** none known to fail. No code changed since `5b727ba`, where all 202 server tests passed (21 Dec); this session changed only docs, which pass the Prettier check. The suite was not rerun today.
-- **Next step:** T-005 test-first: engine unit tests (over counting with wides and no-balls, wickets, innings and cycle ends, run rate), then the ball transaction against the test database (restart mid-over keeps seq gap-free), then the three endpoints.
+## Decisions (23 Dec, yours)
+1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
+2. **Auth rate limit default (#6):** raised from 10 to 120 in code (`AUTH_RATE_LIMIT_MAX`). Recorded in API_SPEC, PRD, `.env.example`, ARCHITECTURE row 17.
+3. **All other ASSUMPTIONS in "Brief comparison" are accepted for now:** #2 bare array, #7 status codes, #11 simulate body, #12 predictions details, #13 chat limit per user, #14 retention for old `since`, #15 five overs.
+
+## T-005 (23 Dec): simulator and matches endpoints
+**Built:**
+- `src/sim/engine.ts`: pure rules. `bowl(state, outcome, setup)` returns the ball, the next state and flags (over, innings, match complete). Wides, no-balls (1 extra + bat runs), byes, leg-byes and wickets; overs count legal balls only; strike rotation; an innings ends at 10 wickets, when 5 overs run out, or when the chasing side passes the target; a weighted random outcome table for the live loop.
+- `src/sim/score.ts`: overs notation and run rate. `src/sim/teams.ts`: India and Australia line-ups (no Kohli, for the T-015 refusal test).
+- `src/sim/simulator.ts`: one ball = one transaction: `SELECT ... FOR UPDATE` on the match row, then bump `last_seq`, insert the ball, save the state, call the scoring hook if the over completed, run retention if the cycle ended, `COMMIT`, then notify listeners. Loop: a ball every `SIM_INTERVAL_MS` (default 2500, max 3000), start-to-start, with or without clients; a failed tick is logged (error type and code only) and the loop carries on.
+- **Hooks left for later:** `onOverComplete` (T-010 scoring) runs inside the over's last-ball transaction; `simulator.onBall` (T-007 hub, T-014 commentary) runs after the commit. `commentary` is stored as NULL.
+- `src/matches/`: `GET /api/matches` (bare array), `GET /api/matches/:id/balls?since=` (every ball after `since`, no paging), `POST /api/matches/:id/simulate` (admin; start/stop/reset; no body = start). One `toBall` view for REST and, later, the WebSocket.
+- `server.ts` starts the loop for `demo` once the port is listening and stops it first in `close()` (a ball in progress finishes before the pool closes). `SIM_ENABLED=false` in test environments.
+- `auth/middleware.ts` unchanged. No schema change, no new dependency.
+
+**ASSUMPTIONS made in T-005 (new):**
+1. Wickets fall only on legal balls, and the striker is the one out (no run-outs at the non-striker's end).
+2. A level score after innings 2 ends the match (a tie; no super over).
+3. At the end of an over the notation shows `"2.0"` (not `"2"`).
+4. `since` accepts at most 15 digits (every such number is exact in JSON); 16 or more is 400.
+5. `reset` always starts a new cycle, even right after another reset, and applies the same retention.
+6. The first ball comes one interval after the server starts, not immediately.
+7. Real player names in the line-ups (as in the API_SPEC example).
+
+**Open question for you:** REST balls show `commentary` but not its `source`. Showing `source` in REST needs a new column (`balls.commentary_source`), which is a schema change: decide in T-014.
+
+**Verification (real output, 23 Dec):**
+- `npm run typecheck`, `npm run lint` (ESLint + Prettier), `npm run build`: exit 0.
+- `npm test`: server **24 files, 296 passed, 0 skipped, 0 failed** (was 202 at `5b727ba`); the web app has no test files yet. Every database test ran on the local `krikbuzz_test`.
+- New tests: engine (wides and no-balls in an over, byes, strike rotation, wickets, bowler rotation, innings ends at 10 wickets, at 5 overs and on passing the target, cycle end, a 5,000-ball seeded invariant run), score, team sheets, views, config; simulator on the test database (API shape, stopped and unknown match, restart mid-over with no seq gap, hook inside the transaction and once per over, hook failure rolls everything back, listeners after the commit, a throwing listener, cycles, retention, two simulators at once, the loop and stop, recovery after a failed tick); routes (401, 403, 400 on 6 bad `since` values and on bad bodies, 404, bare array, live score, no paging over 70 balls, stop, start, reset, reset retention, the server's own loop with no client).
+- Built server (`dist`) against the local test database with `SIM_INTERVAL_MS=200`: balls kept arriving with no client connected; `GET /api/matches` 200; `since=abc` 400; unknown match 404; simulate without a token 401, as a fan 403; `stop` left `lastSeq` at 14; `reset` gave cycle 2 and balls 15, 16, 17 at over 1, balls 1 to 3.
+- Not verified: anything on Supabase, Render or Vercel (nothing deployed); the loop over hours (T-008b).
 
 ---
 
@@ -28,8 +49,9 @@
 | T-003 auth: signup, login, JWT, rate limit, requireAuth/requireAdmin | Done, verified, pushed | `965d105` |
 | T-004 deploy | Code done, verified locally, pushed; dashboards pending | `e05c50d` |
 | bcrypt cost 12 to 10 | Done, verified, pushed | `5b727ba` |
-| Brief comparison, docs aligned | Done, local | `docs: align spec with official brief` |
-| T-005 simulator and matches endpoints | Designed, not started in code | none |
+| Brief comparison pushed | Done, pushed (23 Dec) | `c1719ec` |
+| Auth limit default 120, commentary decision recorded | Done, local | in the T-005 commit |
+| T-005 simulator and matches endpoints | Done, verified, local (not pushed) | `feat: T-005 simulator and matches endpoints` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -42,8 +64,8 @@ Source: `docs/BRIEF.local.md` (git-ignored), compared with API_SPEC, DB_SCHEMA, 
 2. **`GET /api/matches` shape.** Ours: `{ "matches": [...] }`. Brief: "list of matches" with no wrapper (unlike `{ "balls": [...] }`). Fixed: a bare JSON array. ASSUMPTION.
 3. **Run rate missing.** Brief M2: the scoreboard shows runs, wickets, overs (legal balls only) and run rate, correct to the ball. Ours had no run rate. Fixed: `score.runRate` on every ball and in the matches list (runs × 6 / legal balls, 2 decimals, `null` before the first legal ball).
 4. **Feed paging.** Ours: at most 500 balls per response, the client pages. Brief: `{ "balls": [...] }` with every ball after `since`. Fixed: one response, no LIMIT; paging stays internal to WebSocket replay.
-5. **AI commentary for every ball vs free LLM quotas.** Brief M6a (mandatory): one line of AI commentary for every ball. Ours: a template line whenever the LLM fails. A ball every 2.5 s is about 34,500 balls a day, more than free tiers allow per day, so most lines would quietly become templates. Fixed in T-014's acceptance: a call budget is required. **Decision for you:** AI lines only while fans are watching, several balls per call, or a second provider.
-6. **Auth rate limit.** Ours: 10/min per IP written as a requirement. Brief: no auth rate limit is required. Their contract tests may create many users from one machine. Fixed: docs mark it as ours, 120 on the live server. Recommendation (not done, it's code): raise the code default from 10 to 120 so a forgotten variable on a new host can't fail their tests.
+5. **AI commentary for every ball vs free LLM quotas.** Brief M6a (mandatory): one line of AI commentary for every ball. Ours: a template line whenever the LLM fails. A ball every 2.5 s is about 34,500 balls a day, more than free tiers allow per day, so most lines would quietly become templates. **Decided 23 Dec:** the LLM only while at least one fan is connected; otherwise a template line (see Decisions).
+6. **Auth rate limit.** Ours: 10/min per IP written as a requirement. Brief: no auth rate limit is required. Their contract tests may create many users from one machine. Fixed: docs mark it as ours, 120 on the live server. **Done 23 Dec:** the code default is now 120.
 7. **Status codes.** The brief gives none except 422 for moderated chat. Ours: 201 for signup, predictions and chat; 409, 429 and so on. A test that insists on 200 for signup would fail; 201 kept. ASSUMPTION.
 8. **ARCHITECTURE.md.** Brief declaration and checklist: the repo has README.md and ARCHITECTURE.md with diagram, data model and trade-offs. Ours lives in `docs/` and the data model is in DB_SCHEMA.md. Fixed in T-019: ARCHITECTURE.md at the repo root with a data model section.
 9. **README.md.** Brief: setup, `.env.example`, test logins, feature status, AI usage log. Ours: a title only, and T-019 lacked "feature status". Fixed in T-019.
@@ -61,7 +83,7 @@ Source: `docs/BRIEF.local.md` (git-ignored), compared with API_SPEC, DB_SCHEMA, 
 
 **Still to check on the brief page (you):** the FAQ answers and the "Read the rules" page.
 
-**ASSUMPTIONS to review:** #2 bare array, #7 status codes, #11 simulate body, #12 predictions details, #13 chat limit per user, #14 retention for old `since`, #15 five overs; decision needed on #5 (commentary budget) and #6 (code default).
+**ASSUMPTIONS:** #2, #7, #11, #12, #13, #14 and #15 accepted on 23 Dec; #5 and #6 decided (see Decisions).
 
 ---
 
@@ -118,7 +140,7 @@ Every error is `{ "error": { "code", "message" } }`. Extra rules the spec doesn'
 - Idempotent seed (`ON CONFLICT DO NOTHING`, one transaction, refuses to promote a non-admin).
 - Tests on a separate local `krikbuzz_test` (host, name and server-side checks).
 - Auth: `jsonwebtoken` with `algorithms: ['HS256']` and `exp` required; payload `{ sub, role }`, 7 days.
-  - Our own sliding-window limiter, 10/min per IP shared by signup and login; `trust proxy` = 1.
+  - Our own sliding-window limiter per IP shared by signup and login (10/min then; default 120 since 23 Dec); `trust proxy` = 1.
   - Login runs a dummy bcrypt compare for unknown emails, so timing doesn't reveal which emails exist.
   - Unknown body fields are stripped, so signup can't set a role.
   - requireAuth turns only `InvalidTokenError` into 401; any other error stays a 500.
@@ -151,5 +173,4 @@ Live settings to use: `AUTH_RATE_LIMIT_MAX=120` on Render (the brief requires no
 New hashes use cost 10 (was 12): cost 12 took about 0.4 s per login even locally, and the free Render instance has far less CPU. The dummy hash for unknown emails comes from the same `hashPassword`, so it has the same cost (a test checks this). Existing cost-12 hashes still verify, because each hash stores its own cost (unit test plus a login test with a cost-12 user). The admin already seeded in Supabase keeps its cost-12 hash: it works, its login is just slower. It is not re-hashed.
 
 ## Remaining blockers
-- Nothing is live yet (T-004 dashboards).
-- Your answers on the ASSUMPTIONS and decisions #5 and #6 in "Brief comparison".
+- Nothing is live yet (T-004 dashboards). With T-005 in, the live server will bowl as soon as it is deployed.

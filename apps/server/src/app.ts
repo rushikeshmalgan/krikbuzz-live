@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import { cors } from './http/cors.js';
 import { errorHandler, notFound } from './http/errors.js';
 import { logProxyChain } from './http/proxy-chain.js';
+import { createMatchesRouter } from './matches/routes.js';
 
 export interface AppDependencies {
   config: Config;
@@ -43,6 +44,7 @@ export function createApp({ config, pool }: AppDependencies): Express {
     '/api/auth',
     createAuthRouter({ pool, jwtSecret: config.jwtSecret, rateLimitMax: config.authRateLimitMax }),
   );
+  app.use('/api/matches', createMatchesRouter({ pool, jwtSecret: config.jwtSecret }));
 
   // These two must stay last: unknown routes, then the single error formatter.
   app.use(notFound);

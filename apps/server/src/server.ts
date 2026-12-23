@@ -4,6 +4,8 @@ import { WebSocketServer } from 'ws';
 import { createApp } from './app.js';
 import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
+import { DEMO_MATCH } from './db/seed.js';
+import { createSimulator, type Simulator } from './sim/simulator.js';
 
 export const WS_PATH = '/ws';
 // Render's docs: a web service must bind to 0.0.0.0. Without a host, Node binds to ::.
@@ -12,6 +14,9 @@ export const LISTEN_HOST = '0.0.0.0';
 export interface RunningServer {
   // The port actually in use (useful when the config asked for port 0 = "any free port").
   port: number;
+  // The demo match's ball loop; null when SIM_ENABLED=false. The WebSocket hub (T-007)
+  // and commentary (T-014) subscribe with simulator.onBall.
+  simulator: Simulator | null;
   close: () => Promise<void>;
 }
 
@@ -27,6 +32,12 @@ export function startServer(config: Config): Promise<RunningServer> {
   const pool = createPool(config.databaseUrl);
   const app = createApp({ config, pool });
   const httpServer = createServer(app);
+
+  // Bowls for the demo match whether or not anyone is connected. Each tick checks the
+  // match status in the database, so /simulate stop and start work through the row.
+  const simulator = config.simulator.enabled
+    ? createSimulator({ pool, matchId: DEMO_MATCH.id, intervalMs: config.simulator.intervalMs })
+    : null;
 
   // noServer: ws does not attach to the HTTP server itself; we decide below
   // which upgrade requests it gets.
@@ -58,6 +69,8 @@ export function startServer(config: Config): Promise<RunningServer> {
   });
 
   async function close(): Promise<void> {
+    // First: no new ball may start, and a ball in progress finishes before the pool closes.
+    await simulator?.stop();
     // Existing WebSocket connections keep a server open, so end them first.
     for (const client of wss.clients) {
       client.terminate();
@@ -85,7 +98,9 @@ export function startServer(config: Config): Promise<RunningServer> {
       httpServer.off('error', onListenError);
       const address = httpServer.address();
       const port = typeof address === 'object' && address !== null ? address.port : config.port;
-      resolve({ port, close });
+      // Only once the port is ours: a server that failed to start must not bowl.
+      simulator?.start();
+      resolve({ port, simulator, close });
     });
   });
 }

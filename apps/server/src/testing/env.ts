@@ -6,4 +6,6 @@ export const TEST_ENV = {
   ADMIN_EMAIL: 'admin@example.com',
   ADMIN_PASSWORD: 'admin-password',
   CORS_ORIGIN: 'http://localhost:3000',
+  // Tests drive the simulator themselves; a background loop would add balls at random times.
+  SIM_ENABLED: 'false',
 };

@@ -1,0 +1,358 @@
+// The simulator against the local test database in TEST_DATABASE_URL.
+// Without TEST_DATABASE_URL these tests are reported as skipped.
+import type { Pool } from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../db/migrate.js';
+import { createPool } from '../db/pool.js';
+import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
+import { initialState, parseState, type Outcome } from './engine.js';
+import {
+  createSimulator,
+  type BallEvent,
+  type Simulator,
+  type SimulatorOptions,
+} from './simulator.js';
+
+const testUrl = process.env.TEST_DATABASE_URL;
+
+const dot: Outcome = { kind: 'runs', runs: 0 };
+const four: Outcome = { kind: 'runs', runs: 4 };
+
+describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABASE_URL)', () => {
+  let pool: Pool;
+  const started: Simulator[] = [];
+
+  beforeAll(async () => {
+    assertSafeTestDatabaseUrl(testUrl ?? '', process.env.DATABASE_URL);
+    pool = createPool(testUrl ?? '');
+    await resetTestDatabase(pool);
+    await runMigrations(pool);
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  beforeEach(async () => {
+    await pool.query('TRUNCATE balls, scored_overs, predictions, chat_messages, matches CASCADE');
+    await pool.query(
+      `INSERT INTO matches (id, team_a, team_b, status, cycle, last_seq, overs_per_innings, state)
+       VALUES ('demo', 'India', 'Australia', 'live', 1, 0, 5, '{}'),
+              ('tiny', 'India', 'Australia', 'live', 1, 0, 1, '{}')`,
+    );
+  });
+
+  afterEach(async () => {
+    // A failed test must not leave a loop running into the next one.
+    await Promise.all(started.splice(0).map((simulator) => simulator.stop()));
+    vi.restoreAllMocks();
+  });
+
+  function simulator(options: Partial<SimulatorOptions> = {}): Simulator {
+    const created = createSimulator({
+      pool,
+      matchId: 'demo',
+      intervalMs: 2500,
+      chooseOutcome: () => dot,
+      ...options,
+    });
+    started.push(created);
+    return created;
+  }
+
+  async function ticks(sim: Simulator, count: number): Promise<(BallEvent | null)[]> {
+    const events: (BallEvent | null)[] = [];
+    for (let i = 0; i < count; i += 1) {
+      events.push(await sim.tick());
+    }
+    return events;
+  }
+
+  async function matchRow(
+    id = 'demo',
+  ): Promise<{ last_seq: string; cycle: number; state: unknown }> {
+    const { rows } = await pool.query<{ last_seq: string; cycle: number; state: unknown }>(
+      'SELECT last_seq, cycle, state FROM matches WHERE id = $1',
+      [id],
+    );
+    const row = rows[0];
+    if (row === undefined) throw new Error(`no match ${id}`);
+    return row;
+  }
+
+  async function storedSeqs(id = 'demo'): Promise<number[]> {
+    const { rows } = await pool.query<{ seq: string }>(
+      'SELECT seq FROM balls WHERE match_id = $1 ORDER BY seq',
+      [id],
+    );
+    return rows.map((row) => Number(row.seq));
+  }
+
+  describe('one ball (tick)', () => {
+    it('stores the ball with the next seq and returns it in the API shape, score included', async () => {
+      const event = await simulator({ chooseOutcome: () => four }).tick();
+
+      expect(event?.ball).toEqual({
+        seq: 1,
+        matchId: 'demo',
+        cycle: 1,
+        innings: 1,
+        over: 1,
+        ballInOver: 1,
+        legal: true,
+        runs: 4,
+        extras: 0,
+        extraType: null,
+        wicket: false,
+        batter: 'R. Sharma',
+        bowler: 'M. Starc',
+        score: { runs: 4, wickets: 0, overs: '0.1', runRate: 24 },
+        // Written later by the commentary hook (T-014), after the ball is broadcast.
+        commentary: null,
+        createdAt: event?.ball.createdAt,
+      });
+      expect(event?.ball.createdAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+      expect(event).toMatchObject({
+        overComplete: false,
+        inningsComplete: false,
+        matchComplete: false,
+      });
+      const match = await matchRow();
+      expect(match.last_seq).toBe('1');
+      expect(parseState(match.state)).toMatchObject({
+        legalBallsInOver: 1,
+        deliveriesInOver: 1,
+        runs: 4,
+      });
+    });
+
+    it('bowls nothing for a stopped match', async () => {
+      await pool.query("UPDATE matches SET status = 'stopped' WHERE id = 'demo'");
+
+      expect(await simulator().tick()).toBeNull();
+      expect(await storedSeqs()).toEqual([]);
+      expect((await matchRow()).last_seq).toBe('0');
+    });
+
+    it('bowls nothing for an unknown match', async () => {
+      expect(await simulator({ matchId: 'nope' }).tick()).toBeNull();
+    });
+  });
+
+  describe('restart', () => {
+    it('a new simulator resumes mid-over from matches.state: seq continues with no gap', async () => {
+      await ticks(simulator(), 3);
+
+      // A fresh instance, as after a server restart: it knows nothing but the database.
+      const events = await ticks(simulator(), 4);
+
+      expect(await storedSeqs()).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(events.map((e) => [e?.ball.over, e?.ball.ballInOver])).toEqual([
+        [1, 4],
+        [1, 5],
+        [1, 6],
+        [2, 1],
+      ]);
+    });
+  });
+
+  describe('scoring hook (built in T-010)', () => {
+    it("runs inside the transaction of an over's last ball, once per over", async () => {
+      const calls: { seqAtCall: string; context: unknown }[] = [];
+      const sim = simulator({
+        onOverComplete: async ({ client, matchId, cycle, innings, over }) => {
+          // Same transaction: it sees the new ball's seq before the commit.
+          const { rows } = await client.query<{ last_seq: string }>(
+            'SELECT last_seq FROM matches WHERE id = $1',
+            [matchId],
+          );
+          calls.push({
+            seqAtCall: rows[0]?.last_seq ?? '',
+            context: { matchId, cycle, innings, over },
+          });
+          await client.query(
+            "INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket) VALUES ($1, $2, $3, $4, 0, '0-5')",
+            [matchId, cycle, innings, over],
+          );
+        },
+      });
+
+      await ticks(sim, 7);
+
+      expect(calls).toEqual([
+        { seqAtCall: '6', context: { matchId: 'demo', cycle: 1, innings: 1, over: 1 } },
+      ]);
+      const { rows } = await pool.query('SELECT over_no FROM scored_overs');
+      expect(rows).toEqual([{ over_no: 1 }]);
+    });
+
+    it('if the hook fails, nothing is saved: no ball, seq and state unchanged, no listener called', async () => {
+      let failing = true;
+      const heard: number[] = [];
+      const sim = simulator({
+        onOverComplete: () =>
+          failing ? Promise.reject(new Error('scoring failed')) : Promise.resolve(),
+      });
+      sim.onBall((event) => heard.push(event.ball.seq));
+      await ticks(sim, 5);
+
+      await expect(sim.tick()).rejects.toThrow('scoring failed');
+
+      expect(await storedSeqs()).toEqual([1, 2, 3, 4, 5]);
+      const match = await matchRow();
+      expect(match.last_seq).toBe('5');
+      expect(parseState(match.state)).toMatchObject({ over: 1, legalBallsInOver: 5 });
+      expect(heard).toEqual([1, 2, 3, 4, 5]);
+
+      // Once the hook works again, the same delivery is bowled with the next free seq.
+      failing = false;
+      const retry = await sim.tick();
+      expect(retry?.ball).toMatchObject({ seq: 6, over: 1, ballInOver: 6 });
+    });
+  });
+
+  describe('listeners (the WebSocket hub and commentary subscribe here)', () => {
+    it('run after the commit: another connection already sees the ball', async () => {
+      const sim = simulator();
+      const visible: Promise<number>[] = [];
+      sim.onBall((event) => {
+        visible.push(
+          pool
+            .query<{ n: string }>('SELECT count(*) AS n FROM balls WHERE seq = $1', [
+              event.ball.seq,
+            ])
+            .then((result) => Number(result.rows[0]?.n)),
+        );
+      });
+
+      await ticks(sim, 2);
+
+      expect(await Promise.all(visible)).toEqual([1, 1]);
+    });
+
+    it('a listener that throws does not stop other listeners or the simulator', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const sim = simulator();
+      const heard: number[] = [];
+      sim.onBall(() => {
+        throw new Error('listener bug');
+      });
+      sim.onBall((event) => heard.push(event.ball.seq));
+
+      await ticks(sim, 2);
+
+      expect(heard).toEqual([1, 2]);
+      expect(errors).toHaveBeenCalledWith('Simulator listener failed: Error');
+    });
+
+    it('stop hearing after unsubscribing', async () => {
+      const sim = simulator();
+      const heard: number[] = [];
+      const unsubscribe = sim.onBall((event) => heard.push(event.ball.seq));
+      await sim.tick();
+      unsubscribe();
+      await sim.tick();
+
+      expect(heard).toEqual([1]);
+    });
+  });
+
+  describe('cycles and retention', () => {
+    // Match 'tiny' has 1 over per innings: 6 dot balls each, so 12 balls per cycle.
+    it('after innings 2 a new cycle starts from {}; seq keeps counting', async () => {
+      const events = await ticks(simulator({ matchId: 'tiny' }), 13);
+
+      expect(events[11]).toMatchObject({
+        matchComplete: true,
+        ball: { cycle: 1, innings: 2, seq: 12 },
+      });
+      expect(events[12]?.ball).toMatchObject({
+        seq: 13,
+        cycle: 2,
+        innings: 1,
+        over: 1,
+        ballInOver: 1,
+      });
+      const match = await matchRow('tiny');
+      expect(match.cycle).toBe(2);
+    });
+
+    it('the state after the last ball of a cycle is the initial state', async () => {
+      await ticks(simulator({ matchId: 'tiny' }), 12);
+
+      expect(parseState((await matchRow('tiny')).state)).toEqual(initialState());
+    });
+
+    it('keeps the current and previous cycle: older balls are deleted when a cycle starts', async () => {
+      await ticks(simulator({ matchId: 'tiny' }), 36); // cycles 1, 2 and 3 finished
+
+      expect((await matchRow('tiny')).cycle).toBe(4);
+      const { rows } = await pool.query<{ cycle: number; n: string }>(
+        "SELECT cycle, count(*) AS n FROM balls WHERE match_id = 'tiny' GROUP BY cycle ORDER BY cycle",
+      );
+      expect(rows).toEqual([{ cycle: 3, n: '12' }]);
+      expect(await storedSeqs('tiny')).toEqual(Array.from({ length: 12 }, (_, i) => 25 + i));
+    });
+  });
+
+  describe('concurrency', () => {
+    it('two simulators on the same match (e.g. a deploy overlap) never reuse a seq or fork the state', async () => {
+      const a = simulator();
+      const b = simulator();
+
+      await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 === 0 ? a : b).tick()));
+
+      expect(await storedSeqs()).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+      // 20 dot balls: 3 full overs and 2 balls of over 4, in seq order.
+      const { rows } = await pool.query<{ over_no: number; ball_in_over: number }>(
+        "SELECT over_no, ball_in_over FROM balls WHERE match_id = 'demo' ORDER BY seq",
+      );
+      expect(rows.map((r) => `${r.over_no}.${r.ball_in_over}`)).toEqual(
+        Array.from({ length: 20 }, (_, i) => `${Math.floor(i / 6) + 1}.${(i % 6) + 1}`),
+      );
+      expect(parseState((await matchRow()).state)).toMatchObject({ over: 4, legalBallsInOver: 2 });
+    });
+  });
+
+  describe('the loop', () => {
+    it('bowls on its own every intervalMs with no clients, and stop() halts it', async () => {
+      const sim = simulator({ intervalMs: 20 });
+      sim.start();
+
+      const deadline = Date.now() + 3000;
+      while ((await storedSeqs()).length < 3 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await sim.stop();
+      const afterStop = (await storedSeqs()).length;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(afterStop).toBeGreaterThanOrEqual(3);
+      expect((await storedSeqs()).length).toBe(afterStop);
+    });
+
+    it('keeps going after a failed tick, and logs only the error type (never the message)', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      let calls = 0;
+      const sim = simulator({
+        intervalMs: 20,
+        chooseOutcome: () => {
+          calls += 1;
+          if (calls === 1) throw new Error('one bad tick');
+          return dot;
+        },
+      });
+      sim.start();
+
+      const deadline = Date.now() + 3000;
+      while ((await storedSeqs()).length < 2 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await sim.stop();
+
+      expect(await storedSeqs()).toEqual(expect.arrayContaining([1, 2]));
+      // Connection errors can name the database host or user, so the message is not logged.
+      expect(errors).toHaveBeenCalledWith('Simulator tick failed: Error');
+    });
+  });
+});
