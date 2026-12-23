@@ -4,10 +4,10 @@ export type FeedState = {
   match: Match | null;
   balls: Ball[];
   banner: string;
-  error: boolean;
+  error: string | null;
 };
 
-export const initialFeed: FeedState = { match: null, balls: [], banner: '', error: false };
+export const initialFeed: FeedState = { match: null, balls: [], banner: '', error: null };
 export const reconnecting = 'Reconnecting…';
 
 async function get<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -108,13 +108,23 @@ export function subscribe(onChange: (state: FeedState) => void) {
         update({ balls: appendBalls(state.balls, [ball]) });
       }
     };
-    ws.onclose = () => {
+    ws.onclose = ({ code }) => {
       if (ws !== socket) return;
       socket = undefined;
       clearTimeout(bannerTimer);
+      // The server rejects the query or match after the WebSocket handshake.
+      // Repeating the same request automatically cannot fix either one.
+      if (code === 4000 || code === 4004) {
+        update({
+          banner: '',
+          error: code === 4004 ? 'Match not found.' : 'The live feed request was rejected.',
+        });
+        return;
+      }
       update({ banner: reconnecting });
-      retryTimer = setTimeout(connect, delay);
-      delay = Math.min(delay * 2, 10000);
+      // Full jitter spreads reconnects across the whole window after an outage.
+      retryTimer = setTimeout(connect, Math.floor(Math.random() * (delay + 1)));
+      delay = Math.min(delay * 2, 10_000);
     };
   }
 
@@ -130,7 +140,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
       update({ match, balls: appendBalls([], balls) });
       connect();
     } catch {
-      if (!lifetime.signal.aborted) update({ error: true });
+      if (!lifetime.signal.aborted) update({ error: 'Couldn’t load the match.' });
     }
   }
 

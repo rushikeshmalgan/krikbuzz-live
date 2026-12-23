@@ -1,6 +1,6 @@
 export function Brand() {
   return (
-    <svg aria-hidden="true" width="36" height="30" viewBox="0 0 36 30" fill="currentColor">
+    <svg aria-hidden="true" viewBox="0 0 36 30" fill="currentColor">
       <path d="M18 3H6L4 6h10zm-5 6H2l-2 3h12zm-2 6H5l-2 3h9zm2 6H8l-2 3h10z" />
       <circle cx="23" cy="15" r="13" />
       <g fill="none" stroke="var(--ink)" transform="rotate(34 23 15)">
@@ -15,8 +15,6 @@ export function TabIcon({ tab }: { tab: string }) {
   return (
     <svg
       aria-hidden="true"
-      width="24"
-      height="24"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -43,27 +41,27 @@ export function TabIcon({ tab }: { tab: string }) {
 export function TeamFlag({ name }: { name: string }) {
   if (name !== 'India' && name !== 'Australia') return null;
   return (
-    <svg aria-hidden="true" width="24" height="16" viewBox="0 0 24 16">
+    <svg aria-hidden="true" viewBox="0 0 24 16">
       {name === 'India' ? (
         <>
-          <path fill="#fff" d="M0 0h24v16H0z" />
-          <path fill="#ff9933" d="M0 0h24v5.33H0z" />
-          <path fill="#138808" d="M0 10.67h24V16H0z" />
-          <circle cx="12" cy="8" r="2" fill="none" stroke="#000080" strokeWidth=".7" />
-          <circle cx="12" cy="8" r=".8" fill="#000080" />
+          <path fill="var(--flag-white)" d="M0 0h24v16H0z" />
+          <path fill="var(--india-saffron)" d="M0 0h24v5.33H0z" />
+          <path fill="var(--india-green)" d="M0 10.67h24V16H0z" />
+          <circle cx="12" cy="8" r="2" fill="none" stroke="var(--india-navy)" strokeWidth=".7" />
+          <circle cx="12" cy="8" r=".8" fill="var(--india-navy)" />
         </>
       ) : (
         <>
-          <path fill="#012169" d="M0 0h24v16H0z" />
-          <path stroke="white" strokeWidth="1.6" d="M0 0l12 8M0 8 12 0" />
-          <path stroke="white" strokeWidth="2.6" d="M6 0v8M0 4h12" />
-          <path stroke="#e4002b" strokeWidth="1.4" d="M6 0v8M0 4h12" />
+          <path fill="var(--australia-blue)" d="M0 0h24v16H0z" />
+          <path stroke="var(--flag-white)" strokeWidth="1.6" d="M0 0l12 8M0 8 12 0" />
+          <path stroke="var(--flag-white)" strokeWidth="2.6" d="M6 0v8M0 4h12" />
+          <path stroke="var(--australia-red)" strokeWidth="1.4" d="M6 0v8M0 4h12" />
           <path
-            fill="white"
+            fill="var(--flag-white)"
             d="m6 9.5.8 1.6 1.8.3-1.3 1.2.3 1.8L6 13.5l-1.6.9.3-1.8-1.3-1.2 1.8-.3z"
           />
           <path
-            stroke="#fff"
+            stroke="var(--flag-white)"
             strokeWidth="1.7"
             strokeLinecap="round"
             d="M18 3h.01m-3 4h.01m6-1h.01m-3 7h.01m1-4h.01"

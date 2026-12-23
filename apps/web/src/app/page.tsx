@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { initialFeed, reconnecting, subscribe } from './feed';
 import { Brand, TabIcon, TeamFlag } from './icons';
 import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from './match';
+import { Stadium } from './stadium';
 
 const tabs = ['Live', 'Predict', 'Chat'] as const;
 type Tab = (typeof tabs)[number];
@@ -21,6 +22,7 @@ function Score({ match, balls, compact }: { match: Match; balls: Ball[]; compact
 
   return (
     <section className={compact ? 'scorebar' : 'scoreboard'} aria-label="Score">
+      {!compact && <Stadium />}
       <div className="team">
         <TeamFlag name={team} />
         {compact ? (
@@ -75,7 +77,12 @@ function Over({ balls }: { balls: Ball[] }) {
       </div>
       <ol className="strip">
         {deliveries.map((ball) => (
-          <li key={ball.seq} data-event={highlight(ball)} data-extra={ball.extraType}>
+          <li
+            key={ball.seq}
+            data-event={highlight(ball)}
+            data-extra={ball.extraType}
+            data-legal={ball.legal}
+          >
             {deliveryLabel(ball)}
           </li>
         ))}
@@ -182,7 +189,7 @@ export default function HomePage() {
         </div>
         {error ? (
           <div className="message">
-            <p role="alert">Couldn’t load the match.</p>
+            <p role="alert">{error}</p>
             <button onClick={retry}>Retry</button>
           </div>
         ) : !match ? (

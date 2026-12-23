@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
-import { appendBalls, type Ball, chase, thisOver } from './match';
+import { appendBalls, type Ball, chase, deliveryLabel, highlight, thisOver } from './match';
 
 function ball(seq: number, fields: Partial<Ball> = {}): Ball {
   return {
     seq,
+    cycle: 1,
     innings: 1,
     over: 1,
     ballInOver: 1,
@@ -65,14 +66,37 @@ it('leaves six slots for an opening wide and none after the sixth legal delivery
   expect(thisOver([first]).empty).toBe(0);
 });
 
+it('keeps bat runs separate from extras for labels and boundary tags', () => {
+  const noBall = { ...wide, extraType: 'noball' as const, runs: 4 };
+  const legBye = ball(1, { extraType: 'legbye', extras: 4 });
+  expect(deliveryLabel(wide)).toBe('Wd');
+  expect(deliveryLabel(noBall)).toBe('Nb+4');
+  expect(highlight(noBall)).toBe('FOUR');
+  expect(deliveryLabel(legBye)).toBe('4Lb');
+  expect(highlight(legBye)).toBeNull();
+  expect(thisOver([legBye])).toMatchObject({ empty: 5, runs: 4 });
+});
+
+it('shows no remaining slots after a winning wide or a tenth wicket mid-over', () => {
+  const winner = { ...wide, score: { ...wide.score, runs: 59 } };
+  expect(thisOver([first, winner]).empty).toBe(0);
+  const out = ball(15, {
+    over: 3,
+    ballInOver: 3,
+    wicket: true,
+    score: { runs: 18, wickets: 10, overs: '2.3', runRate: 7.2 },
+  });
+  expect(thisOver([out]).empty).toBe(0);
+});
+
 it('ignores stale and duplicate deliveries in overlapping replay and live batches', () => {
   const next = ball(31, { innings: 2 });
   expect(appendBalls([first], [ball(1), first, next, next])).toEqual([first, next]);
 });
 
-it('discards the previous cycle on a reset or when the innings roll back to one', () => {
+it('discards the previous cycle on reset and on a natural rollover', () => {
   const reset = ball(31, { cycle: 2 });
-  expect(appendBalls([], [{ ...first, cycle: 1 }, reset])).toEqual([reset]);
-  const next = ball(52);
+  expect(appendBalls([], [first, reset])).toEqual([reset]);
+  const next = ball(52, { cycle: 2 });
   expect(appendBalls([first, wide], [next])).toEqual([next]);
 });

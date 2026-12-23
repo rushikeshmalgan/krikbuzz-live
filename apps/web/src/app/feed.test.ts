@@ -5,7 +5,7 @@ const sockets: FakeSocket[] = [];
 
 class FakeSocket {
   onopen?: () => void;
-  onclose?: () => void;
+  onclose?: (event: { code: number }) => void;
   onmessage?: (event: { data: string }) => void;
   close = vi.fn();
 
@@ -69,6 +69,7 @@ async function start() {
 
 afterEach(() => {
   sockets.length = 0;
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -93,7 +94,7 @@ it('recovers missing balls once, even when the socket replays the same deliverie
   first.sendFrame(9, 'chat');
   expect(state().balls.map((b) => b.seq)).toEqual([1, 2]);
 
-  first.onclose!();
+  first.onclose!({ code: 1006 });
   expect(state().banner).toBe('Reconnecting…');
   history.push(ball(2), ball(3), ball(4));
   await vi.advanceTimersByTimeAsync(1000);
@@ -141,17 +142,67 @@ it('fills a live gap before advancing the cursor, including frames during the fe
   stop();
 });
 
-it('backs off failed connections up to ten seconds and cancels retries on cleanup', async () => {
+it.each([4000, 4004])('waits for manual Retry after close code %i', async (code) => {
+  const { stop, state } = await start();
+  const socket = sockets[0]!;
+  socket.onopen!();
+  // Admission can fail while the HTTP catch-up is still in flight.
+  socket.onclose!({ code });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(state().error).toBeTruthy();
+  expect(state().banner).toBe('');
+  expect(sockets).toHaveLength(1);
+  stop();
+});
+
+it('clears the reconnect banner when the server rejects a retry', async () => {
+  const { stop, state } = await start();
+  sockets[0]!.onclose!({ code: 1011 });
+  await vi.advanceTimersByTimeAsync(1000);
+  sockets[1]!.onclose!({ code: 4004 });
+  expect(state()).toMatchObject({ error: 'Match not found.', banner: '' });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(sockets).toHaveLength(2);
+  stop();
+});
+
+it('samples the full retry window and resets it after a successful catch-up', async () => {
+  const { stop, state } = await start();
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+  sockets[0]!.onclose!({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sockets).toHaveLength(2);
+
+  random.mockReturnValue(0.25);
+  sockets[1]!.onclose!({ code: 1011 });
+  await vi.advanceTimersByTimeAsync(499);
+  expect(sockets).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sockets).toHaveLength(3);
+  sockets[2]!.onopen!();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state().error).toBeNull();
+  random.mockReturnValue(0.5);
+  sockets[2]!.onclose!({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(499);
+  expect(sockets).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sockets).toHaveLength(4);
+  stop();
+});
+
+it('caps the retry window at ten seconds and cancels retries on cleanup', async () => {
   const { stop } = await start();
+  vi.spyOn(Math, 'random').mockReturnValue(1 - Number.EPSILON);
   for (const seconds of [1, 2, 4, 8, 10, 10]) {
     const count = sockets.length;
-    sockets.at(-1)!.onclose!();
+    sockets.at(-1)!.onclose!({ code: 1011 });
     await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
     expect(sockets).toHaveLength(count);
     await vi.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(count + 1);
   }
-  sockets.at(-1)!.onclose!();
+  sockets.at(-1)!.onclose!({ code: 1006 });
   stop();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(sockets).toHaveLength(7);
