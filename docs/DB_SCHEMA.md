@@ -108,30 +108,48 @@ An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it lo
 - Is an over open for predictions: read `cycle, state` from `matches` under `FOR SHARE` (see "Prediction insert"). The lock is decided from `matches.state`, **not** by searching `balls`.
 - Leaderboard (all cycles: points accumulate across match loops): `SELECT u.id, u.name, SUM(p.points), COUNT(*), MIN(p.created_at) FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY 3 DESC, 5 ASC LIMIT 50`.
 
-## Insert a ball (one atomic transaction, scoring included)
+## Insert a ball (one statement; with scoring, one transaction)
+An ordinary ball is ONE statement (`WRITE_BALL` in `simulator.ts`), so one round trip to the database, and all or nothing like a transaction. The simulator remembers the match as its last ball left it and works the next ball out in memory; the UPDATE's WHERE is the guard.
+```sql
+WITH moved AS (
+  -- 1. Next seq, the new simulator state and (after innings 2) the next cycle ($4).
+  --    Only if the match is live and still at the remembered last_seq ($2) and cycle ($3).
+  UPDATE matches SET last_seq = last_seq + 1, cycle = $4, state = $5, updated_at = now()
+  WHERE id = $1 AND status = 'live' AND last_seq = $2 AND cycle = $3
+  RETURNING last_seq
+), stored AS (
+  -- 2. The ball itself, with that seq, its template commentary line (commentary_source =
+  --    'template'; T-014 may replace it with an AI line after the broadcast) and
+  --    created_at = when the ball was bowled, on the server's clock ($19).
+  INSERT INTO balls (...) SELECT $1, moved.last_seq, $3, ..., 'template', $19 FROM moved
+  RETURNING ...
+), retained AS (
+  -- 3. Retention (below), only if this ball ends the cycle ($20) and was stored.
+  DELETE FROM balls WHERE $20 AND match_id = $1 AND cycle < $3 AND EXISTS (SELECT 1 FROM moved)
+)
+SELECT * FROM stored;
+```
+No row back means the guard refused the ball: the match was stopped, started again or reset by `/simulate`, or another instance bowled (a deploy overlap). The statement then changed nothing, and the ball takes the locked path.
+
+**Locked path:** the first ball after a start, a ball the guard refused, and an over's last ball once the scoring hook (T-010) is set.
 ```sql
 BEGIN;
--- 0. Lock the match row and read the state (T-005). A second simulator (deploy overlap)
+-- 0. Lock the match row and read the state. A second simulator (deploy overlap)
 --    or /simulate waits here, so the state can't be read twice and forked.
 --    status = 'stopped' or no row: COMMIT, store nothing.
-SELECT team_a, team_b, status, cycle, overs_per_innings, state FROM matches WHERE id = $1 FOR UPDATE;
--- 1. Next seq, the new simulator state and (after innings 2) the next cycle.
-UPDATE matches SET last_seq = last_seq + 1, cycle = $cycle, state = $state, updated_at = now()
-  WHERE id = $1 RETURNING last_seq;
--- 2. The ball itself, with that seq and its template commentary line (commentary_source = 'template';
---    T-014 may replace it with an AI line after the broadcast).
-INSERT INTO balls (...) VALUES (..., <that last_seq>, ...);
--- 3. Only if this ball completes an over (the 6th legal ball, or the innings ends mid-over):
+SELECT team_a, team_b, status, cycle, last_seq, overs_per_innings, state FROM matches WHERE id = $1 FOR UPDATE;
+-- 1-3. The statement above, worked out from the state just read.
+-- 4. Only if this ball completes an over (the 6th legal ball, or the innings ends mid-over):
 --    total runs for the over, extras included.
 SELECT COALESCE(SUM(runs + extras), 0) FROM balls
   WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4;
 --    bucket = pure function of those runs (in code).
--- 4. Claim the over for scoring.
+-- 5. Claim the over for scoring.
 INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket)
   VALUES ($1, $2, $3, $4, $runs, $bucket)
   ON CONFLICT DO NOTHING
   RETURNING match_id;
--- 5. Only if step 4 returned a row: score every unscored prediction for that over.
+-- 6. Only if step 5 returned a row: score every unscored prediction for that over.
 UPDATE predictions
   SET points = CASE WHEN bucket = $bucket THEN 10
                     WHEN bucket = ANY($adjacentBuckets) THEN 3
@@ -139,9 +157,12 @@ UPDATE predictions
   WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4 AND points IS NULL;
 COMMIT;
 ```
-- **Why one transaction:** a crash must never leave a completed over unscored. The ball and its scoring are saved together or not at all; after a crash the simulator resumes from the last committed state.
+- **Why one statement:** every statement is a network round trip to the database, and fans wait for all of them. A ball used to take five (BEGIN, SELECT ... FOR UPDATE, UPDATE, INSERT, COMMIT). Measured 23 Dec with a 63 ms round trip: 281 ms from the transaction's start to the broadcast before, 64 ms (median) from the bowling now.
+- **Why the guard is enough:** only three statements change a match: a ball (`last_seq + 1`), `/simulate` stop or start (`status`) and `/simulate` reset (`cycle + 1`); the seed never overwrites a match. `last_seq` and `cycle` only grow, so a live match at the remembered `last_seq` and `cycle` is exactly the match the ball was worked out from. An UPDATE that had to wait for another transaction checks its WHERE again on the row that transaction left (READ COMMITTED).
+- **Why one transaction with scoring:** a crash must never leave a completed over unscored. The ball and its scoring are saved together or not at all; after a crash the simulator resumes from the last committed state.
 - `scored_overs` + `ON CONFLICT DO NOTHING` is the second guard: even if the same over were processed twice (for example two server instances briefly overlapping during a deploy), only the first insert returns a row, so points are written once.
-- Broadcast `ball`, then `over_scored` (if the over was scored), only **after** a successful COMMIT, so no client sees data the database doesn't have. If the transaction fails, nothing is broadcast and the in-memory state is not advanced.
+- Broadcast `ball`, then `over_scored` (if the over was scored), only **after** the statement or the COMMIT has returned, so no client sees data the database doesn't have. If it fails, nothing is broadcast, and the next ball reads the match again under the lock.
+- `created_at` comes with the INSERT (since 23 Dec), so the column's `DEFAULT now()` is no longer used for balls. No migration was needed.
 
 ## Prediction insert (one transaction)
 ```sql
@@ -158,13 +179,13 @@ INSERT INTO predictions (user_id, match_id, cycle, innings, over_no, bucket)
 -- constraint → 409 ALREADY_PREDICTED.
 COMMIT;
 ```
-**Why `FOR SHARE`:** the simulator's step 1 (`UPDATE matches ...`) needs a row lock that conflicts with `FOR SHARE` on the same match row. So the two can't interleave:
+**Why `FOR SHARE`:** the simulator's step 1 (`UPDATE matches ...`, in the one statement or in the locked transaction) needs a row lock that conflicts with `FOR SHARE` on the same match row. So the two can't interleave:
 - If the prediction takes the share lock first, the simulator's UPDATE waits until the prediction commits: the prediction was saved before the first ball.
 - If the simulator's UPDATE gets there first, the prediction's `SELECT ... FOR SHARE` waits for that ball's commit and then reads the new state, which shows the over has started: the prediction is rejected.
 
 A prediction can therefore never succeed after the first ball of its over. Share locks don't conflict with each other, so many predictions can run at the same time.
 
 ## Retention
-At the start of each new cycle (in the transaction of the cycle's last ball, and in `/simulate reset`): `DELETE FROM balls WHERE match_id=$1 AND cycle < $current - 1`. A ball every 2.5 s is about 35,000 rows a day, so this keeps the database far under Supabase's free 500 MB.
+At the start of each new cycle (in the statement that stores the cycle's last ball, and in `/simulate reset`): `DELETE FROM balls WHERE match_id=$1 AND cycle < $current - 1`. A ball every 2.5 s is about 35,000 rows a day, so this keeps the database far under Supabase's free 500 MB.
 
 Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed. Sequence numbers are never reset or reused, so deleted seqs simply leave a historical gap before the oldest retained ball.

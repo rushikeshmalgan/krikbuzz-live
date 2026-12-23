@@ -1,5 +1,14 @@
-// The simulator's database side: one ball = one transaction (DB_SCHEMA "Insert a ball"),
-// and the loop that bowls a ball every intervalMs whether or not anyone is watching.
+// The simulator's database side, and the loop that bowls a ball every intervalMs whether or
+// not anyone is watching.
+//
+// A ball is normally ONE SQL statement (DB_SCHEMA "Insert a ball"): every statement costs a
+// network round trip to the database, and fans wait for all of them. The simulator keeps the
+// match as its last ball left it (`known`), works out the next ball in memory and writes it
+// with WRITE_BALL. That statement only applies if the match is still live and at the
+// remembered last_seq and cycle; if anyone else changed it (/simulate, or a second instance
+// during a deploy overlap), it changes nothing and the ball takes the locked path instead:
+// a transaction that reads the match under SELECT ... FOR UPDATE. The locked path also bowls
+// the first ball, and an over's last ball when a scoring hook is set.
 //
 // Hooks for later tasks:
 // - onOverComplete (T-010 scoring): runs INSIDE the transaction of an over's last ball,
@@ -11,7 +20,15 @@ import type { Pool, PoolClient } from 'pg';
 import { errorLabel } from '../log.js';
 import { BALL_COLUMNS, toBall, type Ball, type BallRow } from '../matches/views.js';
 import { templateCommentary } from './commentary.js';
-import { bowl, parseState, pickOutcome, type MatchSetup, type Outcome } from './engine.js';
+import {
+  bowl,
+  parseState,
+  pickOutcome,
+  type BowlResult,
+  type MatchSetup,
+  type Outcome,
+  type SimState,
+} from './engine.js';
 import { teamSheet } from './teams.js';
 
 export interface BallEvent {
@@ -37,6 +54,7 @@ export interface SimulatorOptions {
   intervalMs: number;
   // Tests script outcomes; the live loop picks them at random.
   chooseOutcome?: () => Outcome;
+  // When set, an over's last ball takes the locked path, whose transaction runs this.
   onOverComplete?: (context: OverCompleteContext) => Promise<void>;
 }
 
@@ -50,13 +68,108 @@ export interface Simulator {
   onBall: (listener: BallListener) => () => void;
 }
 
+// The match as a ball left it: everything the next ball is worked out from.
+interface KnownMatch {
+  setup: MatchSetup;
+  cycle: number;
+  lastSeq: string; // bigint: pg returns it as a string
+  state: SimState;
+}
+
 interface LockedMatch {
   team_a: string;
   team_b: string;
   status: string;
   cycle: number;
+  last_seq: string;
   overs_per_innings: number;
   state: unknown;
+}
+
+// The next ball, worked out in memory; nothing is stored yet.
+interface PlannedBall {
+  from: KnownMatch;
+  result: BowlResult;
+  commentary: string;
+  nextCycle: number;
+  // When the ball was bowled, on this server's clock: the ball's createdAt.
+  createdAt: Date;
+}
+
+// One statement, so one round trip, and all or nothing like a transaction: it moves the
+// match on, stores the ball with its template line and, when the ball ends a cycle ($20),
+// applies retention. The WHERE of the UPDATE is the guard: unless the match is still live
+// and at the last_seq ($2) and cycle ($3) the ball was worked out from, no row is updated,
+// so nothing is inserted or deleted and no row comes back.
+const WRITE_BALL = `
+  WITH moved AS (
+    UPDATE matches SET last_seq = last_seq + 1, cycle = $4, state = $5, updated_at = now()
+    WHERE id = $1 AND status = 'live' AND last_seq = $2 AND cycle = $3
+    RETURNING last_seq
+  ), stored AS (
+    INSERT INTO balls (match_id, seq, cycle, innings, over_no, ball_in_over, legal, runs,
+                       extras, extra_type, wicket, batter, bowler, score_runs, score_wkts,
+                       commentary, commentary_source, created_at)
+    SELECT $1, moved.last_seq, $3, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+           $18, 'template', $19
+    FROM moved
+    RETURNING ${BALL_COLUMNS}
+  ), retained AS (
+    -- Retention: keep the cycle that just ended and the new one (DB_SCHEMA "Retention").
+    DELETE FROM balls
+    WHERE $20 AND match_id = $1 AND cycle < $3 AND EXISTS (SELECT 1 FROM moved)
+  )
+  SELECT * FROM stored`;
+
+function knownFrom(row: LockedMatch): KnownMatch {
+  return {
+    setup: {
+      oversPerInnings: row.overs_per_innings,
+      teams: [teamSheet(row.team_a), teamSheet(row.team_b)],
+    },
+    cycle: row.cycle,
+    lastSeq: row.last_seq,
+    state: parseState(row.state),
+  };
+}
+
+function planBall(from: KnownMatch, outcome: Outcome, createdAt: Date): PlannedBall {
+  const result = bowl(from.state, outcome, from.setup);
+  return {
+    from,
+    result,
+    commentary: templateCommentary(from.state, result, from.setup),
+    // The last ball of a cycle still belongs to it; the match moves on to the next one.
+    nextCycle: result.matchComplete ? from.cycle + 1 : from.cycle,
+    createdAt,
+  };
+}
+
+function writeParams(matchId: string, planned: PlannedBall): unknown[] {
+  const { from, result, commentary, nextCycle, createdAt } = planned;
+  const { ball } = result;
+  return [
+    matchId,
+    from.lastSeq,
+    from.cycle,
+    nextCycle,
+    JSON.stringify(result.next),
+    ball.innings,
+    ball.over,
+    ball.ballInOver,
+    ball.legal,
+    ball.runs,
+    ball.extras,
+    ball.extraType,
+    ball.wicket,
+    ball.batter,
+    ball.bowler,
+    ball.scoreRuns,
+    ball.scoreWickets,
+    commentary,
+    createdAt,
+    result.matchComplete,
+  ];
 }
 
 export function createSimulator({
@@ -64,9 +177,11 @@ export function createSimulator({
   matchId,
   intervalMs,
   chooseOutcome = () => pickOutcome(Math.random),
-  onOverComplete = () => Promise.resolve(),
+  onOverComplete,
 }: SimulatorOptions): Simulator {
   const listeners = new Set<BallListener>();
+  // The match as this simulator's latest stored ball left it; null = read it under the lock.
+  let known: KnownMatch | null = null;
 
   function notify(event: BallEvent): void {
     for (const listener of listeners) {
@@ -79,11 +194,36 @@ export function createSimulator({
     }
   }
 
-  async function bowlInTransaction(client: PoolClient): Promise<BallEvent | null> {
+  // The ball is committed: remember where it left the match (unless a later ball came back
+  // first, as overlapping ticks can), then tell the listeners straight away.
+  function stored(planned: PlannedBall, row: BallRow): BallEvent {
+    if (known === null || Number(row.seq) > Number(known.lastSeq)) {
+      known = {
+        setup: planned.from.setup,
+        cycle: planned.nextCycle,
+        lastSeq: row.seq,
+        state: planned.result.next,
+      };
+    }
+    const event: BallEvent = {
+      ball: toBall(row),
+      overComplete: planned.result.overComplete,
+      inningsComplete: planned.result.inningsComplete,
+      matchComplete: planned.result.matchComplete,
+    };
+    notify(event);
+    return event;
+  }
+
+  async function bowlLocked(
+    client: PoolClient,
+    outcome: Outcome,
+    createdAt: Date,
+  ): Promise<{ planned: PlannedBall; row: BallRow } | null> {
     // FOR UPDATE locks the match row until COMMIT: a second simulator (a deploy overlap)
     // or /simulate waits here, so the state can never be read twice and forked.
     const { rows } = await client.query<LockedMatch>(
-      `SELECT team_a, team_b, status, cycle, overs_per_innings, state
+      `SELECT team_a, team_b, status, cycle, last_seq, overs_per_innings, state
        FROM matches WHERE id = $1 FOR UPDATE`,
       [matchId],
     );
@@ -92,59 +232,14 @@ export function createSimulator({
       return null;
     }
 
-    const setup: MatchSetup = {
-      oversPerInnings: match.overs_per_innings,
-      teams: [teamSheet(match.team_a), teamSheet(match.team_b)],
-    };
-    const before = parseState(match.state);
-    const result = bowl(before, chooseOutcome(), setup);
-    const { ball } = result;
-    const commentary = templateCommentary(before, result, setup);
-    // The last ball of a cycle still belongs to it; the match moves on to the next one.
-    const nextCycle = result.matchComplete ? match.cycle + 1 : match.cycle;
-
-    const updated = await client.query<{ last_seq: string }>(
-      `UPDATE matches SET last_seq = last_seq + 1, cycle = $2, state = $3, updated_at = now()
-       WHERE id = $1 RETURNING last_seq`,
-      [matchId, nextCycle, JSON.stringify(result.next)],
-    );
-    const seq = updated.rows[0]?.last_seq;
-    if (seq === undefined) {
-      throw new Error('The match row disappeared while it was locked');
-    }
-
-    // The template line goes in with the ball, so every ball has commentary from the start.
-    const inserted = await client.query<BallRow>(
-      `INSERT INTO balls (match_id, seq, cycle, innings, over_no, ball_in_over, legal, runs,
-                          extras, extra_type, wicket, batter, bowler, score_runs, score_wkts,
-                          commentary, commentary_source)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'template')
-       RETURNING ${BALL_COLUMNS}`,
-      [
-        matchId,
-        seq,
-        match.cycle,
-        ball.innings,
-        ball.over,
-        ball.ballInOver,
-        ball.legal,
-        ball.runs,
-        ball.extras,
-        ball.extraType,
-        ball.wicket,
-        ball.batter,
-        ball.bowler,
-        ball.scoreRuns,
-        ball.scoreWickets,
-        commentary,
-      ],
-    );
-    const row = inserted.rows[0];
+    const planned = planBall(knownFrom(match), outcome, createdAt);
+    const written = await client.query<BallRow>(WRITE_BALL, writeParams(matchId, planned));
+    const row = written.rows[0];
     if (row === undefined) {
-      throw new Error('INSERT ... RETURNING returned no row');
+      throw new Error('The locked match did not take the ball');
     }
-
-    if (result.overComplete) {
+    const { ball, overComplete } = planned.result;
+    if (overComplete && onOverComplete !== undefined) {
       await onOverComplete({
         client,
         matchId,
@@ -153,28 +248,15 @@ export function createSimulator({
         over: ball.over,
       });
     }
-    if (result.matchComplete) {
-      // Retention: keep the cycle that just ended and the new one (DB_SCHEMA "Retention").
-      await client.query('DELETE FROM balls WHERE match_id = $1 AND cycle < $2', [
-        matchId,
-        nextCycle - 1,
-      ]);
-    }
-
-    return {
-      ball: toBall(row),
-      overComplete: result.overComplete,
-      inningsComplete: result.inningsComplete,
-      matchComplete: result.matchComplete,
-    };
+    return { planned, row };
   }
 
-  async function tick(): Promise<BallEvent | null> {
+  async function lockedTick(outcome: Outcome, createdAt: Date): Promise<BallEvent | null> {
     const client = await pool.connect();
-    let event: BallEvent | null;
+    let result: { planned: PlannedBall; row: BallRow } | null;
     try {
       await client.query('BEGIN');
-      event = await bowlInTransaction(client);
+      result = await bowlLocked(client, outcome, createdAt);
       // Also ends the read-only transaction of a stopped or unknown match.
       await client.query('COMMIT');
     } catch (error) {
@@ -189,10 +271,39 @@ export function createSimulator({
     }
     client.release();
 
-    if (event !== null) {
-      notify(event);
+    if (result === null) {
+      // Stopped or unknown: nothing to remember, so the next ball reads the match again.
+      known = null;
+      return null;
     }
-    return event;
+    return stored(result.planned, result.row);
+  }
+
+  async function tick(): Promise<BallEvent | null> {
+    // The ball is bowled now: this moment, on this server's clock, is its createdAt.
+    const createdAt = new Date();
+    const outcome = chooseOutcome();
+    try {
+      const from = known;
+      if (from !== null) {
+        const planned = planBall(from, outcome, createdAt);
+        // A scoring hook must run inside the ball's transaction, which the locked path has.
+        if (!(planned.result.overComplete && onOverComplete !== undefined)) {
+          const { rows } = await pool.query<BallRow>(WRITE_BALL, writeParams(matchId, planned));
+          const row = rows[0];
+          if (row !== undefined) {
+            return stored(planned, row);
+          }
+          // No row: the match changed since our last ball. Read it again, under the lock.
+        }
+      }
+      return await lockedTick(outcome, createdAt);
+    } catch (error) {
+      // A failure can leave the database ahead of us (a commit whose reply was lost), so
+      // the next ball reads the match again.
+      known = null;
+      throw error;
+    }
   }
 
   let running = false;

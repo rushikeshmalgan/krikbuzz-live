@@ -1,9 +1,10 @@
 // The simulator against the local test database in TEST_DATABASE_URL.
 // Without TEST_DATABASE_URL these tests are reported as skipped.
-import type { Pool } from 'pg';
+import pg, { type Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
+import { applySimulateAction } from '../matches/queries.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
 import { initialState, parseState, type Outcome } from './engine.js';
 import {
@@ -137,6 +138,98 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
 
     it('bowls nothing for an unknown match', async () => {
       expect(await simulator({ matchId: 'nope' }).tick()).toBeNull();
+    });
+  });
+
+  describe('round trips (each one costs the network trip to the database)', () => {
+    it('after the first ball, every ball is one statement, over and cycle ends included', async () => {
+      // Match 'tiny': 6 balls an over and 12 a cycle, so balls 2 to 13 cross both ends.
+      const sim = simulator({ matchId: 'tiny' });
+      await sim.tick(); // the first ball reads the match under the lock
+      const queries = vi.spyOn(pg.Client.prototype, 'query');
+
+      const events = await ticks(sim, 12);
+
+      expect(queries).toHaveBeenCalledTimes(12);
+      expect(events.map((event) => event?.ball.seq)).toEqual(
+        Array.from({ length: 12 }, (_, i) => i + 2),
+      );
+      expect(events[10]).toMatchObject({ matchComplete: true, ball: { seq: 12, cycle: 1 } });
+      expect(events[11]?.ball).toMatchObject({ seq: 13, cycle: 2, over: 1, ballInOver: 1 });
+    });
+
+    it('createdAt is when the ball was bowled, on the server clock, and is stored as such', async () => {
+      const sim = simulator();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      let first: BallEvent | null;
+      let second: BallEvent | null;
+      try {
+        vi.setSystemTime(new Date('2030-01-02T03:04:05.678Z'));
+        first = await sim.tick(); // under the lock
+        vi.setSystemTime(new Date('2030-01-02T03:04:08.178Z'));
+        second = await sim.tick(); // one statement
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(first?.ball.createdAt).toBe('2030-01-02T03:04:05.678Z');
+      expect(second?.ball.createdAt).toBe('2030-01-02T03:04:08.178Z');
+      const { rows } = await pool.query<{ created_at: Date }>(
+        "SELECT created_at FROM balls WHERE match_id = 'demo' ORDER BY seq",
+      );
+      expect(rows.map((row) => row.created_at.toISOString())).toEqual([
+        '2030-01-02T03:04:05.678Z',
+        '2030-01-02T03:04:08.178Z',
+      ]);
+    });
+  });
+
+  describe('the match changed by someone else between two balls', () => {
+    it('stopped by /simulate: the next ball stores nothing', async () => {
+      const sim = simulator();
+      await sim.tick();
+
+      await applySimulateAction(pool, 'demo', 'stop');
+
+      expect(await sim.tick()).toBeNull();
+      expect(await storedSeqs()).toEqual([1]);
+    });
+
+    it('stopped and started again: the next ball carries on from the stored state', async () => {
+      const sim = simulator();
+      await sim.tick();
+      await applySimulateAction(pool, 'demo', 'stop');
+      await sim.tick();
+
+      await applySimulateAction(pool, 'demo', 'start');
+
+      expect((await sim.tick())?.ball).toMatchObject({ seq: 2, over: 1, ballInOver: 2 });
+    });
+
+    it('reset by /simulate: the next ball starts the new cycle from its first ball', async () => {
+      const sim = simulator();
+      await ticks(sim, 3);
+
+      await applySimulateAction(pool, 'demo', 'reset');
+
+      expect((await sim.tick())?.ball).toMatchObject({
+        seq: 4,
+        cycle: 2,
+        innings: 1,
+        over: 1,
+        ballInOver: 1,
+      });
+    });
+
+    it("another instance's ball: the next ball follows it, with no reused seq or forked state", async () => {
+      const a = simulator();
+      const b = simulator();
+      await a.tick();
+      await b.tick();
+
+      expect((await a.tick())?.ball).toMatchObject({ seq: 3, over: 1, ballInOver: 3 });
+      expect(await storedSeqs()).toEqual([1, 2, 3]);
+      expect(parseState((await matchRow()).state)).toMatchObject({ legalBallsInOver: 3 });
     });
   });
 
@@ -298,6 +391,36 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       );
       expect(rows).toEqual([{ cycle: 3, n: '12' }]);
       expect(await storedSeqs('tiny')).toEqual(Array.from({ length: 12 }, (_, i) => 25 + i));
+    });
+
+    async function ballsPerCycle(id: string): Promise<{ cycle: number; n: string }[]> {
+      const { rows } = await pool.query<{ cycle: number; n: string }>(
+        'SELECT cycle, count(*) AS n FROM balls WHERE match_id = $1 GROUP BY cycle ORDER BY cycle',
+        [id],
+      );
+      return rows;
+    }
+
+    it('keeps the cycle that just ended while the next one is played', async () => {
+      await ticks(simulator({ matchId: 'tiny' }), 23); // cycle 1, then cycle 2 but its last ball
+
+      expect(await ballsPerCycle('tiny')).toEqual([
+        { cycle: 1, n: '12' },
+        { cycle: 2, n: '11' },
+      ]);
+    });
+
+    it('a ball that would end the cycle but is not stored deletes nothing', async () => {
+      const sim = simulator({ matchId: 'tiny' });
+      await ticks(sim, 23); // the next ball would end cycle 2 and delete cycle 1
+      await applySimulateAction(pool, 'tiny', 'stop');
+
+      expect(await sim.tick()).toBeNull();
+
+      expect(await ballsPerCycle('tiny')).toEqual([
+        { cycle: 1, n: '12' },
+        { cycle: 2, n: '11' },
+      ]);
     });
   });
 

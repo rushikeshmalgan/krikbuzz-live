@@ -35,8 +35,10 @@ export async function ballsSince(
   return rows.map(toBall);
 }
 
-// null = unknown match. The UPDATE locks the match row, so a simulator tick in progress
-// finishes first and the next tick (SELECT ... FOR UPDATE) sees the new status or state.
+// null = unknown match. The UPDATE locks the match row, so a ball being stored finishes
+// first. The next ball sees the new status or state: the simulator's one-statement write
+// applies only to a live match at the last_seq and cycle it remembers, and otherwise the
+// ball reads the match again under SELECT ... FOR UPDATE.
 export async function applySimulateAction(
   pool: Pool,
   matchId: string,

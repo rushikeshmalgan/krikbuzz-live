@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "migrate": "tsx --env-file-if-exists=../../.env src/scripts/migrate.ts",
-    "seed": "tsx --env-file-if-exists=../../.env src/scripts/seed.ts"
+    "seed": "tsx --env-file-if-exists=../../.env src/scripts/seed.ts",
+    "admin:reset-password": "tsx --env-file-if-exists=../../.env src/scripts/reset-admin-password.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

@@ -35,9 +35,12 @@ export function createFanConnection(
   return { socket, matchId, since, alive: true, lastSentSeq: 0 };
 }
 
-// The contract's ball message: {"type":"ball","seq":...,...Ball}, built once per ball.
+// The contract's ball message: {"type":"ball","seq":...,...Ball,"sentAt":...}, built once per
+// ball. sentAt is when this server sends it, on its own clock (a replayed ball gets the time
+// of the replay); createdAt stays the time the ball was bowled. Their difference is the
+// server's share of the delay, measured on one clock.
 export function ballFrame(ball: Ball): string {
-  return JSON.stringify({ type: 'ball', ...ball });
+  return JSON.stringify({ type: 'ball', ...ball, sentAt: new Date().toISOString() });
 }
 
 // Heartbeat: a ping to every fan every 30 s; browsers and the ws library answer with a pong

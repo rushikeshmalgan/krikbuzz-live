@@ -1,8 +1,8 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** live on Render and Vercel, with migration 002 run on Supabase (your report). T-007 WebSocket hub done, replay left for you (see "T-007 (23 Dec): WebSocket hub"); the T-008 load script came with it. Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, template commentary `7e36743`, T-007 `602a2cf`, and this commit (smoke fixes, AI usage log).
-**Next exact action (you):** write the replay in `apps/server/src/realtime/replay.ts` (the design is in the comment above `replayMissed`). Also pending: the live load test (50, then 200 clients), and `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
+**Current task:** ball latency, `sentAt` and the admin password reset (this commit; see "Ball latency, sentAt, admin password reset"). Live on Render and Vercel, with migration 002 run on Supabase (your report). T-007 WebSocket hub done, replay left for you. Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, template commentary `7e36743`, T-007 `602a2cf`, smoke fixes and AI usage log `33bebea`.
+**Next exact action (you):** once Render has deployed this commit, run the live load test (50, then 200 clients; it FAILs against a server without `sentAt`). Then write the replay in `apps/server/src/realtime/replay.ts` (the design is in the comment above `replayMissed`). Also pending: the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"), and `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
 
 ## Decisions (23 Dec, yours)
 1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
@@ -156,6 +156,70 @@
 
 **Verification (real output, 23 Dec):** typecheck, lint (ESLint + Prettier) and build exit 0; `npm test`: server **32 files, 413 passed, 0 skipped** (was 412; 1 new), with no stray log output.
 
+## Ball latency, sentAt, admin password reset (23 Dec)
+**Where the time went (measured locally; the temporary log was then removed):**
+- A ball cost 5 database round trips: BEGIN, SELECT ... FOR UPDATE, UPDATE matches, INSERT the ball, COMMIT (plus a DELETE when a cycle ended). The broadcast already followed the COMMIT at once (0.3 to 0.7 ms).
+- Setup: built server, local test database behind a proxy that delays each direction (a 63 ms round trip, like a database in another region), 20 balls, a temporary log in the simulator.
+  - Each statement took 61 to 64 ms.
+  - Transaction start to broadcast: 278 to 284 ms (median 281), plus about 31 ms from the tick to the transaction start.
+  - The log was removed by restoring the file from git, after checking that its diff was only the log.
+- So the server's share was 5 round trips to the database. On Render with Supabase, that is 5 times the round trip between their regions.
+
+**Change (`apps/server/src/sim/simulator.ts`):**
+- An ordinary ball is now ONE statement, `WRITE_BALL`: a CTE that moves the match on (UPDATE), stores the ball (INSERT) and, when the ball ends a cycle, applies retention (DELETE). One round trip.
+- The simulator remembers the match as its last ball left it and works the next ball out in memory. The UPDATE applies only while the match is live and still at the remembered `last_seq` and `cycle`.
+- If anything changed the match (`/simulate` stop, start or reset, or a second instance during a deploy overlap), the statement changes nothing and returns no row. The ball then takes the locked path: BEGIN; SELECT ... FOR UPDATE; the same statement; COMMIT.
+- The locked path also bowls the first ball after a start, and an over's last ball once the scoring hook (T-010) is set, so scoring stays in the ball's transaction. With the hook, that ball costs 4 round trips plus the hook's own queries.
+- The broadcast is unchanged: synchronous, as soon as the statement (or the COMMIT) returns.
+- `createdAt` is now this server's clock when the ball is bowled (the tick's start), sent with the INSERT. Before, it was the database's `now()`, the transaction's start. It still means when the ball happened, now on the same clock as `sentAt`. This replaces the T-007 note that `createdAt` comes from the database clock.
+
+**Result (same proxy, same 63 ms round trip, 20 balls after the first):** createdAt to sentAt min 61, median 64, max 80 ms (was about 312 ms from the tick). sentAt to arrival on the same machine: 0 to 2 ms.
+
+**`sentAt`:**
+- Every WebSocket `ball` message now ends with `"sentAt"`: when this server sends it, on its own clock (ISO, ms).
+- It is built once per ball, so every fan gets the same value. REST balls don't have it.
+- A replayed ball (your replay) gets the replay's time; its `createdAt` stays the bowling time.
+
+**Load report (`load-ws.ts`):**
+- Per ball: server time (createdAt to sentAt, both on the server's clock), network time (sentAt to arrival, with this machine's clock offset removed), total, and the spread between the first and last client.
+- The clock offset is the fastest ball's arrival minus its sentAt, minus half the fastest WebSocket ping round trip. Each client sends one ping at a time, every 2 s. This assumes the fastest trip took half a round trip each way, as NTP does.
+- It prints, for example, `Clock: this machine is 2900 ms ahead of the server (...)`, then p50, p95 and max for server, network and total.
+- The 1 s limit applies to the total. It FAILs if any message lacks `sentAt` (the server isn't deployed yet) or no ping was answered.
+
+**Admin password reset (`npm run admin:reset-password`):**
+- It sets the password of the admin user whose email is `ADMIN_EMAIL` to `ADMIN_PASSWORD` (bcrypt, cost 10), on the database in `DATABASE_URL`.
+- It reads the same env as migrate and seed, and prints only `Admin password updated.` or an error. It never prints either value.
+- It never creates or promotes a user. With no user for that email, it says to run `npm run seed`; if the email belongs to a fan, it refuses. Either way nothing changes.
+- It refuses a password over 72 bytes, because login would refuse it.
+- To run it against Supabase (you), from the repo root:
+  1. In `.env`, set `DATABASE_URL` to Supabase's connection string, `ADMIN_EMAIL` to the admin's email and `ADMIN_PASSWORD` to the new password.
+  2. Run `npm run admin:reset-password`.
+  3. Set `ADMIN_PASSWORD` on Render to the same value. Only seed reads it, but keep them in step.
+- Sessions that are already signed in (7-day JWTs) stay valid until they expire. Changing `JWT_SECRET` and redeploying ends them all.
+
+**Tests added:**
+- Round trips: after the first ball, 12 balls take exactly 12 statements, across an over end and a cycle end. Before the change: 61.
+- `createdAt` comes from the server clock, on both paths.
+- The match changed by someone else: stop, stop then start, reset, another instance's ball.
+- Retention: the cycle that just ended is kept while the next one is played; a ball the guard refused deletes nothing.
+- `sentAt`: in the hub and through `startServer`.
+- Load analysis: clock offset ahead, behind and in step; frames without `sentAt`; no ping.
+- Admin reset: 7 tests, including the script run as a child process.
+- Mutation check: 22 faults were put in by hand, one at a time, and run against their tests. All 22 were caught. One (passing with some frames lacking `sentAt`) was missed at first, so a test for a mix of frames with and without `sentAt` was added.
+
+**Verification (real output, 23 Dec):**
+- typecheck, lint (ESLint + Prettier) and build: exit 0.
+- `npm test`: server **33 files, 438 passed, 0 skipped** (was 32 and 413; 25 new: simulator 8, hub 1, load 9, admin 7), with no stray log output. Database tests ran on the local `krikbuzz_test` only.
+- The load command as documented, against the built server on the local test database (no added delay), 30 s each; the server logged nothing after startup:
+  - 50 clients: 11 balls, 550 receipts, no misses. Clock in step. Server p50 5 ms, max 8 ms; network max 4 ms; total max 12 ms. PASS.
+  - 200 clients: 11 balls, 2,200 receipts, no misses. Server max 8 ms; network max 16 ms; total max 22 ms. PASS.
+  - That run showed "0 ms behind the server" for a zero offset, so the report now says "in step with" when the offset rounds to 0 ms (test first).
+
+**Not verified:**
+- Anything on Render or Supabase. I ran nothing against them.
+- The live latency after the deploy. To check it (you): `npx tsx apps/server/src/scripts/load-ws.ts "wss://<api-host>/ws?matchId=demo" 50`.
+- It also helps to compare the Render and Supabase regions: each ball still costs one round trip between them.
+
 ---
 
 ## Status
@@ -174,8 +238,9 @@
 | Web build dependencies for Vercel | Done, verified locally, pushed | `8d48cf1` |
 | Template commentary, invented line-ups, migration 002 | Done, verified locally, pushed; migration 002 run on Supabase (you) | `7e36743` |
 | T-007 WebSocket hub (replay: you) | Hub done, verified locally, pushed; replay pending | `602a2cf` |
-| T-008 load script | Built; passes locally with 50 and 200 clients; live run pending (you) | `602a2cf` |
-| Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally | `chore: smoke fixes and AI usage log` |
+| T-008 load script | Built; passes locally with 50 and 200 clients; now splits server and network time and removes the clock offset; live run pending (you) | `602a2cf`, this commit |
+| Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally, pushed | `33bebea` |
+| Ball latency (one statement per ball), `sentAt`, admin password reset | Done, verified locally | `perf: ball broadcast latency, sentAt and admin password reset` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 

@@ -18,7 +18,8 @@
     "typecheck": "npm run typecheck --workspaces",
     "format": "prettier --write .",
     "migrate": "npm run migrate -w @krikbuzz/server",
-    "seed": "npm run seed -w @krikbuzz/server"
+    "seed": "npm run seed -w @krikbuzz/server",
+    "admin:reset-password": "npm run admin:reset-password -w @krikbuzz/server"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

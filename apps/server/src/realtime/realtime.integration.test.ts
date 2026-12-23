@@ -114,14 +114,30 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       );
       const { balls } = (await response.json()) as { balls: object[] };
       expect(balls).toHaveLength(2);
-      const expected = balls.map((ball) => ({ type: 'ball', ...ball }));
-      for (const each of fans) {
-        expect(each.messages.map((message) => JSON.parse(message.text) as unknown)).toEqual(
-          expected,
-        );
+      // Each frame is the REST ball plus "type" and the server's sentAt.
+      const expected = balls.map((ball) => ({
+        type: 'ball',
+        ...ball,
+        sentAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) as unknown,
+      }));
+      const received = fans.map((each) =>
+        each.messages.map((message) => JSON.parse(message.text) as Record<string, string>),
+      );
+      for (const [i, each] of fans.entries()) {
+        expect(received[i]).toEqual(expected);
         // Text frames: a browser would hand a binary frame to the page as a Blob.
         expect(each.messages.every((message) => !message.isBinary)).toBe(true);
       }
+      for (const frame of received.flat()) {
+        // Sent after the ball was bowled, on the same (server) clock.
+        expect(Date.parse(frame.sentAt ?? '')).toBeGreaterThanOrEqual(
+          Date.parse(frame.createdAt ?? ''),
+        );
+      }
+      // One frame per ball: every fan got the same sentAt for the same ball.
+      expect(
+        new Set(received.map((frames) => frames.map((frame) => frame.sentAt).join())).size,
+      ).toBe(1);
       expect(outsider.messages).toEqual([]);
     });
 

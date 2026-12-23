@@ -44,7 +44,7 @@ Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broad
 Requirements: FR-RT-03 | Files: apps/server/src/scripts/load-ws.ts (logic in src/load/load.ts)
 Acceptance: opens 50 (then 200) clients against a URL, measures delay from ball `createdAt` to receipt, prints p50/p95/max and any missed seq.
 Verification: passes (max < 1 s) on the **live** link.
-Status (23 Dec): built with T-007; passes locally against the built server (50 clients max 15 ms, 200 clients max 22 ms, no misses). Live run pending (you): the server is live and migrated, so it can run now.
+Status (23 Dec): built with T-007; passes locally against the built server (50 clients max 15 ms, 200 clients max 22 ms, no misses). Since the latency commit, it also splits each delay into server time (`createdAt` to `sentAt`, on the server's clock) and network time (`sentAt` to arrival, with this machine's clock offset removed). It fails against a server without `sentAt`, so run it after the deploy. Live run pending (you).
 
 ### T-008b (Tuesday evening): Overnight run
 Acceptance: leave the live server running overnight.

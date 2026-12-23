@@ -12,6 +12,7 @@ Real-time cricket match centre with AI (AccioJob India AI Open, Round 2). Scored
 ## Commands
 - `npm run dev` (server: apps/server, web: apps/web)
 - `npm run migrate`, `npm run seed`
+- `npm run admin:reset-password` (sets the admin's password from `ADMIN_EMAIL` and `ADMIN_PASSWORD`, on the database in `DATABASE_URL`)
 - `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`
 - `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo 50` (load test)
 

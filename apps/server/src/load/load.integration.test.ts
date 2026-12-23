@@ -59,7 +59,12 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runLoadTest (TEST_DATA
     expect(report.disordered).toEqual([]);
     expect(report.balls.length).toBeGreaterThanOrEqual(5);
     expect(report.balls.every((ball) => ball.receivedBy === 5)).toBe(true);
+    expect(report.withoutSentAt).toBe(0);
+    expect(report.server?.count).toBe(report.balls.length);
+    expect(report.network?.count).toBe(report.balls.length * 5);
     expect(report.delay?.count).toBe(report.balls.length * 5);
+    // One machine, one clock: the estimated offset must come out close to zero.
+    expect(Math.abs(report.clock?.offsetMs ?? Number.NaN)).toBeLessThan(20);
     expect(report.passed).toBe(true);
   });
 

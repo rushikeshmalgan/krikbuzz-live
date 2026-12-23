@@ -6,7 +6,7 @@ const NOT_AN_OBJECT = 'Request body must be a JSON object';
 
 // bcrypt only uses the first 72 bytes of a password; longer ones are refused
 // rather than silently truncated. (Bytes, not characters: "é" is 2 bytes.)
-const MAX_PASSWORD_BYTES = 72;
+export const MAX_PASSWORD_BYTES = 72;
 
 const email = z
   .string({ error: 'Email is required' })

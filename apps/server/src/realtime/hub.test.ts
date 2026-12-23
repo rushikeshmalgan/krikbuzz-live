@@ -108,7 +108,9 @@ describe('fan count', () => {
 });
 
 describe('broadcastBall', () => {
-  it('sends {"type":"ball", ...ball} to every fan of the ball’s match and to no other match', () => {
+  it('sends {"type":"ball", ...ball, "sentAt"} to every fan of the ball’s match and to no other match', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-23T10:00:00.250Z'));
     const hub = createHub();
     const a = fan('demo');
     const b = fan('demo');
@@ -119,14 +121,41 @@ describe('broadcastBall', () => {
 
     hub.broadcastBall(ball(7));
 
-    const expected = JSON.stringify({ type: 'ball', ...ball(7) });
+    const expected = JSON.stringify({
+      type: 'ball',
+      ...ball(7),
+      sentAt: '2026-12-23T10:00:00.250Z',
+    });
     expect(a.socket.sent).toEqual([expected]);
     expect(b.socket.sent).toEqual([expected]);
     expect(other.socket.sent).toEqual([]);
   });
 
-  it('puts "type" first and "seq" second, as in the contract', () => {
-    expect(ballFrame(ball(7))).toMatch(/^\{"type":"ball","seq":7,"matchId":"demo",/);
+  it('stamps sentAt with the server clock at each broadcast; createdAt stays when the ball was bowled', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const hub = createHub();
+    const a = fan('demo');
+    hub.join(a.connection);
+
+    vi.setSystemTime(new Date('2026-12-23T10:00:00.040Z'));
+    hub.broadcastBall(ball(7));
+    vi.setSystemTime(new Date('2026-12-23T10:00:02.540Z'));
+    hub.broadcastBall(ball(8));
+
+    const frames = a.socket.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
+    expect(frames.map((frame) => [frame.createdAt, frame.sentAt])).toEqual([
+      ['2026-12-23T10:00:00.000Z', '2026-12-23T10:00:00.040Z'],
+      ['2026-12-23T10:00:00.000Z', '2026-12-23T10:00:02.540Z'],
+    ]);
+  });
+
+  it('puts "type" first and "seq" second, as in the contract, and sentAt last', () => {
+    const frame = ballFrame(ball(7));
+
+    expect(frame).toMatch(/^\{"type":"ball","seq":7,"matchId":"demo",/);
+    expect(frame).toMatch(
+      /,"createdAt":"[^"]+","sentAt":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z"\}$/,
+    );
   });
 
   it('serialises each ball once, however many fans watch', () => {
