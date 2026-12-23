@@ -1,0 +1,207 @@
+// The live feed through the real server (startServer): upgrade at /ws, connection handler,
+// hub and simulator, on the local test database in TEST_DATABASE_URL.
+// Without TEST_DATABASE_URL these tests are reported as skipped.
+import type { Pool } from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+import { loadConfig } from '../config.js';
+import { runMigrations } from '../db/migrate.js';
+import { createPool } from '../db/pool.js';
+import { startServer, type RunningServer } from '../server.js';
+import type { Simulator } from '../sim/simulator.js';
+import { TEST_ENV } from '../testing/env.js';
+import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
+
+const testUrl = process.env.TEST_DATABASE_URL;
+
+interface Fan {
+  ws: WebSocket;
+  messages: { text: string; isBinary: boolean }[];
+  closed: Promise<{ code: number; reason: string }>;
+}
+
+function toText(data: WebSocket.RawData): string {
+  if (!Buffer.isBuffer(data)) {
+    throw new Error('expected a Buffer (ws binaryType "nodebuffer")');
+  }
+  return data.toString('utf8');
+}
+
+describe.skipIf(testUrl === undefined || testUrl === '')(
+  'live feed through startServer (TEST_DATABASE_URL)',
+  () => {
+    let pool: Pool;
+    let running: RunningServer | undefined;
+    const sockets: WebSocket[] = [];
+
+    beforeAll(async () => {
+      assertSafeTestDatabaseUrl(testUrl ?? '', process.env.DATABASE_URL);
+      pool = createPool(testUrl ?? '');
+      await resetTestDatabase(pool);
+      await runMigrations(pool);
+    });
+
+    beforeEach(async () => {
+      await pool.query('TRUNCATE balls, scored_overs, predictions, chat_messages, matches CASCADE');
+      await pool.query(
+        `INSERT INTO matches (id, team_a, team_b, status, cycle, last_seq, overs_per_innings, state)
+         VALUES ('demo', 'India', 'Australia', 'live', 1, 0, 5, '{}'),
+                ('other', 'India', 'Australia', 'live', 1, 0, 5, '{}')`,
+      );
+    });
+
+    afterEach(async () => {
+      for (const ws of sockets.splice(0)) {
+        ws.terminate();
+      }
+      await running?.close();
+      running = undefined;
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    afterAll(async () => {
+      await pool?.end();
+    });
+
+    // The loop is on, so startServer wires simulator -> hub as in production, but its first
+    // ball is 3 s away: the tests stop it at once and bowl with tick().
+    async function serve(): Promise<{ server: RunningServer; simulator: Simulator }> {
+      const config = loadConfig({ ...TEST_ENV, SIM_ENABLED: 'true', SIM_INTERVAL_MS: '3000' });
+      const server = await startServer({ ...config, databaseUrl: testUrl ?? '', port: 0 });
+      running = server;
+      const { simulator } = server;
+      if (simulator === null) {
+        throw new Error('expected a simulator with SIM_ENABLED=true');
+      }
+      await simulator.stop();
+      return { server, simulator };
+    }
+
+    function fan(port: number, query: string, options: WebSocket.ClientOptions = {}): Fan {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`, options);
+      sockets.push(ws);
+      const messages: Fan['messages'] = [];
+      ws.on('message', (data, isBinary) => {
+        messages.push({ text: toText(data), isBinary });
+      });
+      ws.on('error', () => undefined);
+      const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+        ws.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+      });
+      return { ws, messages, closed };
+    }
+
+    it('sends each ball once to every fan of the match, exactly as the REST feed has it', async () => {
+      const { server, simulator } = await serve();
+      const fans = [0, 1, 2].map(() => fan(server.port, 'matchId=demo&since=0'));
+      const outsider = fan(server.port, 'matchId=other');
+      await vi.waitFor(() => {
+        expect(server.hub.fanCount('demo')).toBe(3);
+        expect(server.hub.fanCount('other')).toBe(1);
+      });
+
+      await simulator.tick();
+      await simulator.tick();
+      await vi.waitFor(() => {
+        for (const each of fans) {
+          expect(each.messages).toHaveLength(2);
+        }
+      });
+
+      const response = await fetch(
+        `http://127.0.0.1:${server.port}/api/matches/demo/balls?since=0`,
+      );
+      const { balls } = (await response.json()) as { balls: object[] };
+      expect(balls).toHaveLength(2);
+      const expected = balls.map((ball) => ({ type: 'ball', ...ball }));
+      for (const each of fans) {
+        expect(each.messages.map((message) => JSON.parse(message.text) as unknown)).toEqual(
+          expected,
+        );
+        // Text frames: a browser would hand a binary frame to the page as a Blob.
+        expect(each.messages.every((message) => !message.isBinary)).toBe(true);
+      }
+      expect(outsider.messages).toEqual([]);
+    });
+
+    it('exposes the fan count per match, which falls when fans leave', async () => {
+      const { server } = await serve();
+      const first = fan(server.port, 'matchId=demo');
+      fan(server.port, 'matchId=demo');
+      await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(2));
+
+      first.ws.close();
+      await first.closed;
+
+      await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
+    });
+
+    it('closes with 4000 for bad parameters and 4004 for an unknown match', async () => {
+      const { server } = await serve();
+
+      const noMatch = fan(server.port, 'since=0');
+      const unknown = fan(server.port, 'matchId=nope');
+
+      expect(await noMatch.closed).toEqual({ code: 4000, reason: 'matchId is required' });
+      expect(await unknown.closed).toEqual({ code: 4004, reason: 'Unknown match' });
+    });
+
+    it('close() ends every fan connection at once (1006: no close frame, no waiting)', async () => {
+      const { server } = await serve();
+      const a = fan(server.port, 'matchId=demo');
+      const b = fan(server.port, 'matchId=other');
+      await vi.waitFor(() => {
+        expect(server.hub.fanCount('demo')).toBe(1);
+        expect(server.hub.fanCount('other')).toBe(1);
+      });
+
+      await server.close();
+      running = undefined;
+
+      expect((await a.closed).code).toBe(1006);
+      expect((await b.closed).code).toBe(1006);
+    });
+
+    it('pings every 30 s and drops a fan that never answers (the server runs the heartbeat)', async () => {
+      // Only setInterval is faked: the hub's heartbeat uses it, while ws, pg and the
+      // simulator use setTimeout, which stays real.
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { server } = await serve();
+      const silent = fan(server.port, 'matchId=demo', { autoPong: false });
+      const answering = fan(server.port, 'matchId=demo');
+      await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(2));
+
+      // First round: both fans pinged. Then real time for the answering fan's pong.
+      vi.advanceTimersByTime(30_000);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(server.hub.fanCount('demo')).toBe(2);
+      vi.advanceTimersByTime(30_000);
+
+      expect((await silent.closed).code).toBe(1006);
+      expect(server.hub.fanCount('demo')).toBe(1);
+      expect(answering.ws.readyState).toBe(WebSocket.OPEN);
+    });
+
+    it('closes a fan that sends a message over 4 KiB with 1009; the others keep their feed', async () => {
+      const { server, simulator } = await serve();
+      const chatty = fan(server.port, 'matchId=demo');
+      const quiet = fan(server.port, 'matchId=demo');
+      await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(2));
+
+      // Exactly 4 KiB is allowed (and ignored: fans have nothing to send).
+      chatty.ws.send('x'.repeat(4096));
+      await simulator.tick();
+      await vi.waitFor(() => expect(chatty.messages).toHaveLength(1));
+
+      chatty.ws.send('x'.repeat(4097));
+
+      expect((await chatty.closed).code).toBe(1009);
+      await simulator.tick();
+      await vi.waitFor(() => expect(quiet.messages).toHaveLength(2));
+      const health = await fetch(`http://127.0.0.1:${server.port}/api/health`);
+      expect(health.status).toBe(200);
+    });
+  },
+);

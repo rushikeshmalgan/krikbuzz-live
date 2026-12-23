@@ -19,20 +19,21 @@ apps/server/src/
   index.ts            # startup and lifecycle: load config, start the server, shut down cleanly
   config.ts           # env vars, validated with Zod at startup
   cli.ts              # shared by entry points: load config or exit with a readable error
+  log.ts              # errorLabel: log an error's type and code, never its message
   db/                 # pool (SSL), migration runner, seed, queries
   auth/               # signup, login, jwt, requireAuth, requireAdmin
   sim/                # simulator engine (pure) + loop (I/O)
-  realtime/           # hub: rooms, replay, heartbeat
+  realtime/           # hub (rooms, broadcast, heartbeat, backpressure, fan count), connection checks, replay
+  load/               # WebSocket load test logic (scripts/load-ws.ts runs it)
   predictions/        # lock check, scoring (pure), routes
   chat/               # rate limiter, moderation, routes
   ai/                 # llm client, commentary worker, ask (facts builder)
   http/errors.ts      # AppError + error middleware (one error shape)
-  scripts/            # npm run migrate / npm run seed entry points
+  scripts/            # entry points: migrate, seed, smoke, load-ws
   testing/            # test-only helpers (test database guard); not built
 apps/server/migrations/  # 001_initial_schema.sql, ... (plain SQL)
 apps/server/certs/       # supabase-ca.crt (public CA certificate for SSL verification)
 apps/web/             # Next.js app (App Router)
-scripts/load.ts       # 50/200-client load test
 ```
 
 ## Environment variables
@@ -86,5 +87,8 @@ Locally the server reads the root `.env`; the web app reads `apps/web/.env.local
 | 16 | Simulator engine is a pure function `bowl(state, outcome, setup)`; the loop injects a random outcome, tests inject scripted ones | Wides, no-balls, wickets and innings ends are tested exactly; a 5,000-ball seeded run checks the scoreboard invariants | Random outcomes inside the engine (untestable without mocking Math.random) |
 | 17 | `AUTH_RATE_LIMIT_MAX` default 120 (23 Dec) | The brief requires no auth limit and its tests may create many users from one IP; a forgotten variable must not fail them | Default 10 with 120 set only on the live host |
 | 18 | Invented player names (23 Dec) | The simulator makes up every run and wicket; real names would credit made-up performances to real cricketers. T-015's refusal test asks about another invented player | Real squads (realistic, but fake stats about real people) |
+| 19 | A WebSocket fan with more than 256 KiB waiting is dropped (terminate), not skipped (23 Dec) | `send()` never blocks, so a slow fan cannot hold up the others, but its queue grows this process's memory. Skipping balls would leave a silent gap, which the contract forbids; a dropped fan reconnects with `since` and the replay fills the gap. 256 KiB is about 650 balls, well above the largest replay burst | Skip balls for that fan (silent gap); no limit (memory grows without bound); keep only the latest ball per fan (loses balls) |
+| 20 | Heartbeat: ping every 30 s, drop a fan that missed one pong (23 Dec) | A phone that lost signal may never close its TCP connection: it would stay counted as a fan (which keeps the LLM running) and be sent every ball. The pings also keep proxies from closing connections that are quiet while the match is stopped | TCP keepalive (OS-level, minutes); client-sent pings (a message the contract does not have) |
+| 21 | One `JSON.stringify` per ball for the whole room; permessage-deflate off (23 Dec) | Fan-out cost per ball is one serialisation plus one socket write per fan, so it grows only with the writes; compression would run once per fan per ball | Serialise per fan; compression (smaller frames, CPU per fan) |
 
 Add a row every time you make a real choice. It becomes your walkthrough answers.

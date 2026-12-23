@@ -1,8 +1,8 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** template commentary and fictional line-ups done (see below). Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, and this commit.
-**Next exact action (you):** run migration 002 on Supabase: `npm run migrate` from the repo root (see "Template commentary and fictional line-ups"). Then the T-004 dashboard steps (deploy), then T-007 (WebSocket hub; you write the replay).
+**Current task:** T-007 WebSocket hub done, replay left for you (see "T-007 (23 Dec): WebSocket hub"); the T-008 load script came with it. Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, template commentary `7e36743`, and this commit.
+**Next exact action (you):** write the replay in `apps/server/src/realtime/replay.ts` (the design is in the comment above `replayMissed`). Also pending: migration 002 on Supabase (`npm run migrate` from the repo root), the T-004 dashboard steps (deploy), then the live load test.
 
 ## Decisions (23 Dec, yours)
 1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
@@ -62,6 +62,78 @@
 - Verified: `npm ci` (604 packages, exit 0), `npm run build -w @krikbuzz/web` (exit 0), full typecheck, lint, build and tests (24 files, 296 passed, 0 skipped).
 - Not verified: the build on Vercel itself. Note: `apps/web/tsconfig.json` extends `../../tsconfig.base.json`, so Vercel must keep files outside the Root Directory (its default for monorepos).
 
+## T-007 (23 Dec): WebSocket hub
+**Built** (`apps/server/src/realtime/`):
+- `params.ts`: the upgrade's query. `matchId` is required; `since` is optional with the REST feed's rule (that regex now lives once, as `sinceSchema` in `matches/schemas.ts`); each may appear once. `since` is validated and stored on the connection, not used.
+- `connection.ts`, per socket: an `error` listener first; the query check (close 4000 with the reason); the match check (`SELECT 1 FROM matches WHERE id = $1`, close 4004 `Unknown match`); join the room; then `replayMissed(connection, matchId, since)` in the same synchronous step as the join. A database failure (the check, later the replay) closes with 1011 `Server error` and logs only the error type and code.
+- `hub.ts`:
+  - Rooms are a `Map<matchId, Set<connection>>`.
+  - `broadcastBall` builds the `{"type":"ball",...}` string once per ball and sends that same string to every fan of the match; nothing at all is built if nobody watches.
+  - `fanCount(matchId)` is for T-014.
+  - Also the heartbeat and the backpressure check.
+  - `send()` records `lastSentSeq` on each connection; the broadcast uses it, and the replay will too.
+- `replay.ts`: **yours.** `replayMissed` does nothing yet. The comment above it gives the buffering design:
+  - the two fields to add (`replaying`, `buffer`) and where the buffer check goes (`broadcastBall`, before `send`);
+  - the order: raise the flag before any await, then the high-water mark, the backlog through `hub.send`, the flush deduplicated on `lastSentSeq`, then live, with no await between the flush and the switch.
+- `server.ts`:
+  - `simulator.onBall` calls `hub.broadcastBall`, after the commit.
+  - The heartbeat starts with the loop once the port listens, and stops first in `close()`.
+  - `maxPayload` is 4 KiB, and `perMessageDeflate` is off.
+  - `RunningServer.hub` exposes the fan count.
+- `log.ts`: `errorLabel` moved out of the simulator, so the hub and the handler log the same way (type and code, never the message).
+
+**Choices** (ARCHITECTURE rows 19 to 21):
+- **Slow fans are dropped, not skipped.**
+  - `send()` never blocks, so a slow fan cannot hold up the others; it can only grow this process's memory.
+  - Over 256 KiB waiting, the fan is terminated. That is about 650 balls: measured over 2,000 simulated cycles, a frame averages 383 bytes (458 at most) and a cycle has 61 balls (73 at most).
+  - Skipping balls would leave a gap the contract forbids; a dropped fan reconnects with `since`.
+- **Heartbeat** every 30 s; a fan that misses one pong is dropped within 30 to 60 s.
+- **Bad parameters and an unknown match** get close codes after the handshake (as API_SPEC already said), not HTTP errors.
+- **Found and fixed:** accepted sockets had no `error` listener. One malformed frame from any client (invalid UTF-8, an oversized message) would have been an uncaught exception that ends the process. A test now sends invalid UTF-8 and checks that the server keeps accepting fans.
+
+**T-008 load script (built with T-007):**
+- Command: `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo [clients, default 50] [--duration <s>, default 30]`.
+- Measuring starts once every client has received a ball, because that client is then surely in its room.
+  - A fixed wait was tried first and failed a test: on a cold start the server's match checks queue for the pool's 5 connections, so some clients joined after the first ball and showed false misses.
+- For each ball it prints how many clients got it, the max delay from `createdAt` to receipt, and the spread between the first and last client.
+- Then: p50, p95 and max; the clients that missed balls, with the seqs; repeats or out-of-order balls; connect failures and early closes.
+- Exit code 1 on any of those, on no ball at all, or on a max delay of 1 s or more.
+- `createdAt` comes from the database clock, so clock skew between your machine and Supabase adds to, or hides part of, the delay.
+
+**Tests changed (not weakened):** `server.test.ts` runs with a fake `DATABASE_URL`, so the new match check fails after every handshake (1011). Its WebSocket tests now listen for the close from the start and wait for it, with `console.error` mocked.
+- "same port" and "any Origin": still require the upgrade to succeed (`open`). The old `readyState === OPEN` check right after `open` could race with that close, so they assert the 1011 close instead.
+- "close() closes open connections": now opens `/ws?matchId=demo`. With the old `/ws` (no matchId), 4000 would have closed the socket before close() ran. The strict version (code 1006, no close frame) is in `realtime.integration.test.ts`, where the match exists.
+- New: the 1011 close, and a log line that contains nothing from the fake URL.
+
+**Verification (real output, 23 Dec):**
+- typecheck, lint (ESLint + Prettier) and build: exit 0.
+- `npm test`: server **32 files, 412 passed, 0 skipped** (was 326; 86 new). Run twice, with no stray log output. Database tests ran on the local `krikbuzz_test` only.
+- New tests:
+  - query rules (19);
+  - hub with fake sockets (21): rooms, one serialisation per ball, none for an empty room, closing sockets skipped, the limit at and over 256 KiB, a throwing send or ping drops only that fan, heartbeat rounds, timer start and stop;
+  - handler on a real WebSocket server (12): 4000 and 4004; join, then replay with `since` or `null`; leave on close; pong; heartbeat drop with `autoPong: false`; replay failure and database failure give 1011 with label-only logs; a fan that left during the check is not joined; invalid UTF-8 gives 1007 and the server keeps accepting;
+  - through `startServer` (6): the simulator's balls reach every fan of the match, as text frames, exactly as `GET /balls` has them, and reach no other match; fan count; 4000 and 4004; close() gives 1006; 1009 over 4 KiB; the server's own heartbeat, with only `setInterval` faked;
+  - load analysis, report and arguments (20), and runs against a local server (3);
+  - `errorLabel` (4); `server.test.ts` (1).
+- Mutation check: each change below made at least one test fail, and the code was restored after each one:
+  - no `error` listener;
+  - serialising per fan;
+  - `>=` instead of `>` for the limit;
+  - no `maxPayload`;
+  - joining a fan that left during the check;
+  - heartbeat never started;
+  - simulator not wired to the hub;
+  - no join;
+  - ping not marking the fan;
+  - no leave on close.
+- The load command as documented, against the built server (`node apps/server/dist/index.js`, `SIM_INTERVAL_MS=2500`) on the local test database, 30 s each. The server logged nothing during either run, so no fan was dropped.
+  - 50 clients: 11 balls, 550 receipts, no misses; p50 9 ms, p95 12 ms, max 15 ms. PASS.
+  - 200 clients: 11 balls, 2,200 receipts, no misses; p50 13 ms, p95 19 ms, max 22 ms. PASS.
+- Not verified:
+  - anything on the live link (nothing deployed; migration 002 not yet run on Supabase);
+  - the replay (not written yet);
+  - backpressure with a real slow reader over a real network (tested with fake sockets only).
+
 ---
 
 ## Status
@@ -78,7 +150,9 @@
 | Auth limit default 120, commentary decision recorded | Done, pushed | `564d870` |
 | T-005 simulator and matches endpoints | Done, verified, pushed | `564d870` |
 | Web build dependencies for Vercel | Done, verified locally, pushed | `8d48cf1` |
-| Template commentary, invented line-ups, migration 002 | Done, verified locally; migration not yet run on Supabase | `feat: template commentary and fictional line-ups` |
+| Template commentary, invented line-ups, migration 002 | Done, verified locally, pushed; migration not yet run on Supabase | `7e36743` |
+| T-007 WebSocket hub (replay: you) | Hub done, verified locally; replay pending | `feat: T-007 WebSocket hub` |
+| T-008 load script | Built; passes locally with 50 and 200 clients; live run pending | `feat: T-007 WebSocket hub` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -176,6 +250,7 @@ Every error is `{ "error": { "code", "message" } }`. Extra rules the spec doesn'
 1. ARCHITECTURE.md folder tree: add `src/rate-limit/`, `http/validate.ts`, `auth/password.ts`, `testing/env.ts`.
 2. ARCHITECTURE.md decision log: add rows for the auth decisions above and the test-guard host check.
 3. ARCHITECTURE.md: add `http/cors.ts`, `http/proxy-chain.ts`, `smoke/` to the tree and decision rows for CORS, the WebSocket Origin choice and trust-proxy hops.
+4. Smoke script: its WebSocket check passes as soon as the socket opens. Since T-007 the server checks the match after the handshake, so the check would still pass if the demo match were missing (4004 comes after `open`). It could wait a moment for a close, or for a first ball.
 
 ## Work you implement personally (later tasks)
 - Prediction locking (T-009) and WebSocket reconnect replay (T-007).

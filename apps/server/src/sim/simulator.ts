@@ -8,6 +8,7 @@
 //   so nobody hears about a ball the database doesn't have.
 // Every ball is stored with a template commentary line; T-014 may replace it later.
 import type { Pool, PoolClient } from 'pg';
+import { errorLabel } from '../log.js';
 import { BALL_COLUMNS, toBall, type Ball, type BallRow } from '../matches/views.js';
 import { templateCommentary } from './commentary.js';
 import { bowl, parseState, pickOutcome, type MatchSetup, type Outcome } from './engine.js';
@@ -56,16 +57,6 @@ interface LockedMatch {
   cycle: number;
   overs_per_innings: number;
   state: unknown;
-}
-
-// Logs the error's type and SQLSTATE code only. The message is left out on purpose:
-// a connection error can name the database host or user, which come from DATABASE_URL.
-function errorLabel(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return 'unknown error';
-  }
-  const code = 'code' in error && typeof error.code === 'string' ? ` ${error.code}` : '';
-  return `${error.name}${code}`;
 }
 
 export function createSimulator({

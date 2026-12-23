@@ -5,18 +5,25 @@ import { createApp } from './app.js';
 import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
 import { DEMO_MATCH } from './db/seed.js';
+import { createConnectionHandler } from './realtime/connection.js';
+import { createHub, type Hub } from './realtime/hub.js';
 import { createSimulator, type Simulator } from './sim/simulator.js';
 
 export const WS_PATH = '/ws';
+// Fans send nothing over the WebSocket (chat is a REST POST), so a small limit costs
+// nothing. Without it ws would accept, and hold in memory, messages of up to 100 MiB.
+export const MAX_CLIENT_MESSAGE_BYTES = 4 * 1024;
 // Render's docs: a web service must bind to 0.0.0.0. Without a host, Node binds to ::.
 export const LISTEN_HOST = '0.0.0.0';
 
 export interface RunningServer {
   // The port actually in use (useful when the config asked for port 0 = "any free port").
   port: number;
-  // The demo match's ball loop; null when SIM_ENABLED=false. The WebSocket hub (T-007)
-  // and commentary (T-014) subscribe with simulator.onBall.
+  // The demo match's ball loop; null when SIM_ENABLED=false. The WebSocket hub and
+  // commentary (T-014) subscribe with simulator.onBall.
   simulator: Simulator | null;
+  // Match rooms and the connected-fan count per match (hub.fanCount).
+  hub: Hub;
   close: () => Promise<void>;
 }
 
@@ -39,9 +46,23 @@ export function startServer(config: Config): Promise<RunningServer> {
     ? createSimulator({ pool, matchId: DEMO_MATCH.id, intervalMs: config.simulator.intervalMs })
     : null;
 
-  // noServer: ws does not attach to the HTTP server itself; we decide below
-  // which upgrade requests it gets.
-  const wss = new WebSocketServer({ noServer: true });
+  const hub = createHub();
+  // onBall listeners run after the ball's COMMIT, so fans never hear of a ball the
+  // database does not have. Registered before T-014's commentary listener: the ball goes
+  // out first.
+  simulator?.onBall((event) => {
+    hub.broadcastBall(event.ball);
+  });
+
+  // noServer: ws does not attach to the HTTP server itself; we decide below which upgrade
+  // requests it gets. perMessageDeflate is off (also the ws default) on purpose: it would
+  // compress every ball once per fan, undoing the one-serialisation-per-ball design.
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_CLIENT_MESSAGE_BYTES,
+    perMessageDeflate: false,
+  });
+  wss.on('connection', createConnectionHandler({ pool, hub }));
 
   httpServer.on('upgrade', (request, socket, head) => {
     // A socket error before the handshake finishes must not crash the process.
@@ -63,13 +84,14 @@ export function startServer(config: Config): Promise<RunningServer> {
 
     socket.off('error', onSocketError);
     wss.handleUpgrade(request, socket, head, (ws) => {
-      // Rooms, replay and heartbeat are added in T-007 by listening for this event.
+      // realtime/connection.ts takes over: query check, match check, room, replay.
       wss.emit('connection', ws, request);
     });
   });
 
   async function close(): Promise<void> {
-    // First: no new ball may start, and a ball in progress finishes before the pool closes.
+    hub.stop();
+    // No new ball may start, and a ball in progress finishes before the pool closes.
     await simulator?.stop();
     // Existing WebSocket connections keep a server open, so end them first.
     for (const client of wss.clients) {
@@ -98,9 +120,10 @@ export function startServer(config: Config): Promise<RunningServer> {
       httpServer.off('error', onListenError);
       const address = httpServer.address();
       const port = typeof address === 'object' && address !== null ? address.port : config.port;
-      // Only once the port is ours: a server that failed to start must not bowl.
+      // Only once the port is ours: a server that failed to start must not bowl or ping.
+      hub.start();
       simulator?.start();
-      resolve({ port, simulator, close });
+      resolve({ port, simulator, hub, close });
     });
   });
 }

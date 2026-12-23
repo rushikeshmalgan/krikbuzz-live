@@ -38,11 +38,13 @@ Verification: unit tests for over counting with wides/no-balls, wickets, innings
 Requirements: FR-RT-01..04 | Depends: T-005
 Acceptance: per-match rooms; broadcast after commit; replay = subscribe + buffer → fix a high-water mark → send DB backlog since `since` up to it in batches of 500 → flush buffer in seq order skipping seq ≤ last sent → live; heartbeat ping every 30 s.
 Verification: test: connect with since=N while balls are arriving → received seqs are exactly N+1, N+2, ... with no gap or duplicate. | Risk: high
+Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broadcast after commit with one serialisation per ball, heartbeat 30 s, backpressure (drop over 256 KiB), fan count, close codes 4000/4004/1011. Replay: **YOU**, in `realtime/replay.ts` (`replayMissed` is a stub; the design is in its comment). The verification test above comes with the replay.
 
 ### T-008: Load test script
-Requirements: FR-RT-03 | Files: scripts/load.ts
+Requirements: FR-RT-03 | Files: apps/server/src/scripts/load-ws.ts (logic in src/load/load.ts)
 Acceptance: opens 50 (then 200) clients against a URL, measures delay from ball `createdAt` to receipt, prints p50/p95/max and any missed seq.
 Verification: passes (max < 1 s) on the **live** link.
+Status (23 Dec): built with T-007; passes locally against the built server (50 clients max 15 ms, 200 clients max 22 ms, no misses). Live run pending (deploy, migration 002).
 
 ### T-008b (Tuesday evening): Overnight run
 Acceptance: leave the live server running overnight.

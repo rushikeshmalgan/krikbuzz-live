@@ -2,7 +2,7 @@
 
 > Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, it is copied here exactly.
 
-> **Status (v3, 22 Dec; T-005 and template commentary built 23 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
+> **Status (v3, 22 Dec; T-005, template commentary and the WebSocket hub built 23 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
 
 **Base:** `https://<backend-host>`. JSON everywhere. Auth: `Authorization: Bearer <jwt>`.
 
@@ -89,6 +89,7 @@ Field rules:
 
 ### WebSocket /ws?matchId=<id>&since=<seq>  **[contract]**  (FR-RT-01..04, brief M3)
 Auth: none to watch.
+Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` is read and stored but not used until the replay is built (below).
 Server → client messages:
 - `{ "type": "ball", "seq": 1042, ...Ball }` **[contract: type + integer seq]**
 - `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line)
@@ -101,9 +102,20 @@ Replay on connect (missed balls since `since`, then live):
 3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none).
 4. Flush the buffered balls in seq order, skipping any seq already sent (deduplicate), then switch the socket to live mode.
 
+**Status (23 Dec):** not built yet (T-007, YOU; design in `apps/server/src/realtime/replay.ts`). Until then a fan gets live balls from the moment it joins.
+
 Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed.
 Historical gaps caused by retention are allowed (if `since` is older than the oldest retained ball, replay starts there). Gaps or duplicates within retained replay and live delivery are not.
 Close codes: 4004 unknown match, 4000 bad params.
+- Reasons (ours): 4000 `matchId is required`, `matchId must be given once` or `since must be a non-negative integer`; 4004 `Unknown match`.
+- 1011 `Server error` (ours): the database could not answer the match check (later also: the replay failed). The client may reconnect.
+- The query and the match are checked after the handshake, so these refusals are close codes, never HTTP errors. Only a path other than `/ws` gets HTTP 404.
+
+Connection rules (ours):
+- Every message is a text frame of JSON.
+- Heartbeat: the server pings every 30 s; a client that has not answered the previous ping is disconnected. Browsers and the `ws` library answer pings on their own.
+- Backpressure: a client with more than 256 KiB waiting to be sent is disconnected at once (no close frame, so the client sees 1006). It should reconnect with `since` = the last seq it received.
+- Clients have nothing to send: their messages are ignored, and one over 4 KiB closes the connection with 1009.
 
 ### POST /api/matches/:id/predictions  **[contract]**  (FR-PRED-01..03, brief M4)
 Auth: fan or admin

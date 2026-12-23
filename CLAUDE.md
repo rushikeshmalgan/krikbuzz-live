@@ -13,7 +13,7 @@ Real-time cricket match centre with AI (AccioJob India AI Open, Round 2). Scored
 - `npm run dev` (server: apps/server, web: apps/web)
 - `npm run migrate`, `npm run seed`
 - `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`
-- `npx tsx scripts/load.ts <ws-url> 50`
+- `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo 50` (load test)
 
 ## Conventions
 - TypeScript strict. Zod validates every request body and query, and env vars at startup.
