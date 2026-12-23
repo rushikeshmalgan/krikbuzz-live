@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 210">
+  <defs>
+    <radialGradient id="sky" cx=".8" cy=".65" r=".72">
+      <stop stop-color="#335579"/>
+      <stop offset=".6" stop-color="#192a40"/>
+      <stop offset="1" stop-color="#111925"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#e2f4ff" stop-opacity=".85"/>
+      <stop offset=".48" stop-color="#8bbfff" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#8bbfff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam" x2="0" y2="1">
+      <stop stop-color="#cfe8ff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#8bbfff" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="seats" width="27" height="11" patternUnits="userSpaceOnUse">
+      <path stroke="#769aba" stroke-dasharray="1 5 2 11 1 3" d="M0 0h27M4 6h19"/>
+      <path stroke="#496481" stroke-dasharray="3 3 1 12 3 2" d="M6 3h18M0 9h26"/>
+      <circle cx="14" cy="4" r=".9" fill="#d4f64a"/>
+    </pattern>
+    <g id="tower">
+      <path d="M-6 96-2 0h4l6 96" fill="#101b2c" stroke="#61809e"/>
+      <path d="M-2 14 3 22l-6 9 7 8-8 10 9 10-10 10 11 9-12 11" fill="none" stroke="#354f6c"/>
+      <g transform="rotate(13)">
+        <rect x="-33" y="-15" width="66" height="30" rx="2" fill="#0b1220"/>
+        <path fill="url(#beam)" d="M-32 0h64L14 144h-168Z"/>
+        <ellipse rx="73" ry="52" fill="url(#glow)"/>
+        <path stroke="#e1f4ff" stroke-width="4" stroke-dasharray="4 2" d="M-29-9h58M-29-3h58M-29 3h58M-29 9h58"/>
+      </g>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h300v210H0z"/>
+  <use href="#tower" transform="translate(139 100) scale(.44)" opacity=".64"/>
+  <use href="#tower" transform="translate(242 51) scale(.87)" opacity=".84"/>
+  <path fill="#101c2c" d="M0 144Q200 147 304 92v118H0Z"/>
+  <path fill="url(#seats)" opacity=".75" d="M0 144Q200 147 304 92v91L0 210Z"/>
+  <g stroke="#40607e" fill="none">
+    <path d="M0 144Q200 147 304 92" stroke-width="4"/>
+    <path d="M0 144Q200 147 304 92" stroke="#98b7c9" stroke-dasharray="14 3"/>
+    <path d="M0 164Q206 166 304 130M0 173Q206 176 304 147" stroke-width="3"/>
+    <path d="M0 168Q206 171 304 138" stroke="#91aec8" stroke-dasharray="4 5" stroke-width="3"/>
+    <path d="M0 191Q183 191 304 174" stroke-width="8"/>
+    <path d="M0 191Q183 191 304 174" stroke="#d4f64a" stroke-dasharray="30 1" opacity=".65"/>
+  </g>
+  <path d="M0 196Q183 196 304 179v31H0Z" fill="#192e34"/>
+  <path d="M0 201Q216 201 304 181" stroke="#94a3b8" fill="none" opacity=".4"/>
+</svg>
