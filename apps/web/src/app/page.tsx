@@ -1,8 +1,231 @@
-export default function HomePage() {
+'use client';
+
+import { useEffect, useState } from 'react';
+import { initialFeed, reconnecting, subscribe } from './feed';
+import { Brand, TabIcon, TeamFlag } from './icons';
+import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from './match';
+import { Stadium } from './stadium';
+
+const tabs = ['Live', 'Predict', 'Chat'] as const;
+type Tab = (typeof tabs)[number];
+
+function Score({ match, balls, compact }: { match: Match; balls: Ball[]; compact: boolean }) {
+  const last = balls.at(-1);
+  if (!last) return <p className="waiting">Waiting for the first ball</p>;
+
+  // The summary describes the next delivery. Keep the team and score together
+  // on the last ball of an innings, until the new side actually bats.
+  const [team, opponent] =
+    last.innings === 1 ? [match.teamA, match.teamB] : [match.teamB, match.teamA];
+  const { runs, wickets, overs, runRate } = last.score;
+  const target = chase(balls);
+
   return (
-    <main>
-      <h1>Krikbuzz Live</h1>
-      <p>Live match centre coming soon.</p>
-    </main>
+    <section className={compact ? 'scorebar' : 'scoreboard'} aria-label="Score">
+      {!compact && <Stadium />}
+      <div className="team">
+        <TeamFlag name={team} />
+        {compact ? (
+          <span aria-label={team}>{team.slice(0, 3).toUpperCase()}</span>
+        ) : (
+          <>
+            {team} <span>vs {opponent}</span>
+          </>
+        )}
+      </div>
+      <div className="figures" aria-live="polite" aria-atomic="true">
+        <span className="sr-only">{team} </span>
+        <strong>
+          {runs}/{wickets}
+        </strong>
+        <span className="overs">
+          <b>{overs}</b> ov
+        </span>
+      </div>
+      {target && (
+        <p className="chase">
+          {!compact && 'Need '}
+          <b>{target.needed}</b> off <b>{target.remaining}</b>
+          {!compact && (target.remaining === 1 ? ' ball' : ' balls')}
+        </p>
+      )}
+      {!compact && (
+        <div className="rates">
+          <span>
+            Run rate <b>{runRate?.toFixed(2) ?? '–'}</b>
+          </span>
+          {target && (
+            <span>
+              Required rate <b>{target.requiredRate.toFixed(2)}</b>
+            </span>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Over({ balls }: { balls: Ball[] }) {
+  const { deliveries, empty, runs } = thisOver(balls);
+  return (
+    <section className="over" aria-labelledby="over-title">
+      <div className="over-heading">
+        <h2 id="over-title">This over</h2>
+        <span>
+          <b>{runs}</b> {runs === 1 ? 'run' : 'runs'}
+        </span>
+      </div>
+      <ol className="strip">
+        {deliveries.map((ball) => (
+          <li
+            key={ball.seq}
+            data-event={highlight(ball)}
+            data-extra={ball.extraType}
+            data-legal={ball.legal}
+          >
+            {deliveryLabel(ball)}
+          </li>
+        ))}
+        {Array.from({ length: empty }, (_, i) => (
+          <li key={`empty-${i}`} className="unbowled" aria-hidden="true" />
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Commentary({ balls }: { balls: Ball[] }) {
+  return (
+    <section className="commentary" aria-labelledby="commentary-title">
+      <h2 id="commentary-title">Commentary</h2>
+      <ol>
+        {balls.toReversed().map((ball) => {
+          const tag = highlight(ball);
+          return (
+            <li key={ball.seq}>
+              <b className="position">
+                {ball.over - 1}.{ball.ballInOver}
+              </b>
+              <p>
+                {tag && (
+                  <span className="tag" data-event={tag}>
+                    {tag}
+                  </span>
+                )}
+                {ball.commentary ?? `${ball.bowler} to ${ball.batter}, ${deliveryLabel(ball)}`}
+              </p>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="skeleton" role="status">
+      <span className="sr-only">Loading match</span>
+      <div>
+        <i />
+        <i />
+        <i />
+      </div>
+      <div>
+        {Array.from({ length: 6 }, (_, i) => (
+          <i key={i} />
+        ))}
+      </div>
+      <div>
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+}
+
+export default function HomePage() {
+  const [tab, setTab] = useState<Tab>('Live');
+  const [feed, setFeed] = useState(initialFeed);
+  const [attempt, setAttempt] = useState(0);
+  const { match, balls, banner, error } = feed;
+  const live = tab === 'Live';
+  const stopped = match?.status === 'stopped' && (balls.at(-1)?.seq ?? 0) <= match.lastSeq;
+
+  useEffect(() => subscribe(setFeed), [attempt]);
+  useEffect(() => {
+    function switchTab() {
+      setTab(tabs.find((item) => location.hash === '#' + item.toLowerCase()) ?? 'Live');
+      window.scrollTo(0, 0);
+    }
+    switchTab();
+    window.addEventListener('hashchange', switchTab);
+    return () => window.removeEventListener('hashchange', switchTab);
+  }, []);
+
+  function retry() {
+    setFeed(initialFeed);
+    setAttempt((value) => value + 1);
+  }
+
+  return (
+    <>
+      {live && (
+        <header>
+          <h1>
+            <Brand />
+            Krikbuzz
+          </h1>
+          {match && !error && banner !== reconnecting && (
+            <span className={stopped ? 'pill paused' : 'pill'}>{stopped ? 'Paused' : 'Live'}</span>
+          )}
+        </header>
+      )}
+      <main>
+        <div className="banner" role="status">
+          {banner}
+        </div>
+        {error ? (
+          <div className="message">
+            <p role="alert">{error}</p>
+            <button onClick={retry}>Retry</button>
+          </div>
+        ) : !match ? (
+          <Loading />
+        ) : (
+          <>
+            <Score match={match} balls={balls} compact={!live} />
+            {live ? (
+              balls.length > 0 && (
+                <>
+                  <Over balls={balls} />
+                  <Commentary balls={balls} />
+                </>
+              )
+            ) : (
+              <div className="message">
+                <TabIcon tab={tab} />
+                <h1>{tab}</h1>
+                <p>{tab === 'Predict' ? 'Predictions are' : 'Match chat is'} coming soon.</p>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+      <nav aria-label="Match">
+        {tabs.map((item) => (
+          <a
+            key={item}
+            href={`#${item.toLowerCase()}`}
+            aria-current={item === tab ? 'page' : undefined}
+          >
+            <TabIcon tab={item} />
+            {item}
+          </a>
+        ))}
+      </nav>
+    </>
   );
 }
