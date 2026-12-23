@@ -35,6 +35,11 @@ interface PredictionRow {
 // then fails with 23505 (unique violation).
 const ONE_PER_OVER = 'predictions_user_id_match_id_cycle_innings_over_no_key';
 
+// A token can outlive its user: it stays valid until it expires, even if the account is
+// deleted. The foreign key on predictions.user_id then refuses the insert (23503). That is an
+// authentication problem, not a server error: the same 401 as a missing or invalid token.
+const USER_EXISTS = 'predictions_user_id_fkey';
+
 // Why a prediction can never be saved after its over's first ball:
 //
 // The simulator stores an ordinary ball with ONE autocommit statement (WRITE_BALL in
@@ -88,6 +93,12 @@ function isOnePerOverViolation(error: unknown): boolean {
   );
 }
 
+function isUnknownUser(error: unknown): boolean {
+  return (
+    error instanceof pg.DatabaseError && error.code === '23503' && error.constraint === USER_EXISTS
+  );
+}
+
 export async function createPrediction(pool: Pool, input: PredictionInput): Promise<Prediction> {
   const client = await pool.connect();
   let row: PredictionRow;
@@ -106,6 +117,9 @@ export async function createPrediction(pool: Pool, input: PredictionInput): Prom
     }
     if (isOnePerOverViolation(error)) {
       throw new AppError(409, 'ALREADY_PREDICTED', 'You have already predicted this over');
+    }
+    if (isUnknownUser(error)) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
     }
     throw error;
   }

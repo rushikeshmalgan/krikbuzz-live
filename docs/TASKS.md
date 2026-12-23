@@ -55,16 +55,18 @@ Verification: Wednesday morning, check that seq kept increasing without unexplai
 Acceptance: move the server to an always-on host: Heroku if the Student Pack is approved, otherwise Railway Hobby. Update `CORS_ORIGIN`, the Vercel env vars and the cron ping.
 Verification: rerun the 50-client load test against the new host.
 
-### T-009: Predictions **[YOU: locking]**
+### T-009: Predictions (lock designed by you, written by Claude Code)
 Requirements: FR-PRED-01..03 | Acceptance: current cycle filled by server; `SELECT ... FROM matches ... FOR SHARE` and the prediction insert in the **same transaction** (DB_SCHEMA "Prediction insert"); lock decided from `matches.state` (an illegal first delivery locks the over too); unique constraint catches duplicates (map the DB error 23505 → 409 ALREADY_PREDICTED).
 Verification: tests: duplicate → 409; predicting the current or a past over → 409 OVER_LOCKED; two parallel requests → exactly one 201; concurrency test where a prediction races the over's first delivery → it either commits before the delivery or is rejected after it, never succeeds late.
 Status: done (23 Dec: 474 server tests pass, 0 skipped; typecheck, lint, build pass). Code in `apps/server/src/predictions/`: pure lock rule `lock.ts`, transaction `queries.ts`, route `routes.ts`. The lock was written by Claude Code at your request, not by hand as planned: read the comment above `insertUnderShareLock` before the walkthrough. Race tests (one-statement path, both orders) pin the order with a gate transaction and were checked to fail with a plain `SELECT` or `FOR KEY SHARE`.
 
-### T-010: Scoring
+### T-010: Scoring and leaderboard (T-011 merged in, 23 Dec)
 Requirements: FR-PRED-04..05 | Acceptance: scoring happens **inside the over-ending ball transaction** (DB_SCHEMA "Insert a ball"): on the 6th legal ball, or when the innings ends mid-over (partial over), insert into `scored_overs` (ON CONFLICT DO NOTHING); only if inserted, update points; broadcast `over_scored` after commit. Predictions for overs never bowled (innings ended early) are void: points stay NULL, they are excluded from the leaderboard, no penalty.
 Verification: unit tests for bucket and points (0, 5, 6, 10, 11, with extras); partial over scored; restart test: an over is never scored twice; rollback test: if the transaction fails, neither the ball nor its scoring is saved.
+Status: done (23 Dec: 514 server tests pass in 41 files, 0 skipped; typecheck, lint, build pass). T-011 merged in. Code in `apps/server/src/predictions/`: pure `scoring.ts` (bucket, points) and `withRanks` in `leaderboard.ts`; the hook `score-over.ts` (one claim-and-score statement: read its comment before the walkthrough); WebSocket messages `live.ts`; `GET /api/matches/:id/leaderboard` in `routes.ts`. Void predictions keep `points` NULL. Covered: buckets and points at 0, 5, 6, 10, 11 runs, extras included; a partial over scored; the hook run twice, or twice at once, scores once (checked to fail without the `EXISTS` guard); rollback (the simulator test where a failing hook saves neither the ball nor its scoring); ties 1, 2, 2, 4; the broadcast order `ball`, `over_scored`, `leaderboard`. Also fixed: a valid token for a deleted user gives 401, not 500.
 
-### T-011: Leaderboard | FR-LB-01 | Acceptance: points accumulate across all cycles. Verification: two test users with known points rank correctly; tie rule.
+### T-011: Leaderboard: merged into T-010 (23 Dec)
+FR-LB-01 | Acceptance: points accumulate across all cycles. Verification: two test users with known points rank correctly; tie rule.
 
 ### T-012: Chat and rate limit
 Requirements: FR-CHAT-01..02 | Acceptance: sliding window 5/10 s per user (in memory, Redis later if G1); broadcast `chat`.

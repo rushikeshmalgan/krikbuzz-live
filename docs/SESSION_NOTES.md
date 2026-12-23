@@ -1,8 +1,9 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** ball latency, `sentAt` and the admin password reset (this commit; see "Ball latency, sentAt, admin password reset"). Live on Render and Vercel, with migration 002 run on Supabase (your report). T-007 WebSocket hub done, replay left for you. Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, template commentary `7e36743`, T-007 `602a2cf`, smoke fixes and AI usage log `33bebea`.
-**Next exact action (you):** once Render has deployed this commit, run the live load test (50, then 200 clients; it FAILs against a server without `sentAt`). Then write the replay in `apps/server/src/realtime/replay.ts` (the design is in the comment above `replayMissed`). Also pending: the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"), and `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
+**Current task:** T-010 scoring and leaderboard, done (commit "feat: T-010 scoring and leaderboard"; see "T-010 (23 Dec): scoring and leaderboard"). Pushed before it: T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Next exact action (you):** once Render runs the T-010 commit, the live load test (50, then 200 clients). An over's last ball now takes about 6 round trips, so look at those balls in particular.
+**Still pending for you (listed before T-009; I don't know which are done):** the replay in `apps/server/src/realtime/replay.ts` (design in the comment above `replayMissed`); the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
 
 ## Decisions (23 Dec, yours)
 1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
@@ -220,6 +221,52 @@
 - The live latency after the deploy. To check it (you): `npx tsx apps/server/src/scripts/load-ws.ts "wss://<api-host>/ws?matchId=demo" 50`.
 - It also helps to compare the Render and Supabase regions: each ball still costs one round trip between them.
 
+## T-010 (23 Dec): scoring and leaderboard
+
+Done in two sessions: the first stopped part-way at your request, and this section replaces its handover. T-011 is merged in. Builds on T-009 (`7c408fc`). Paths below are under `apps/server/src`.
+
+**Built (test-first):**
+- `predictions/scoring.ts` (pure): `bucketFor(runs)` gives "0-5", "6-10" or "11+". `pointsFor(predicted, actual)` gives 10 for the right bucket, 3 for the next one either side ("6-10" has two), else 0.
+- `predictions/score-over.ts`: `scoreOver`, the simulator's `onOverComplete` hook, so it runs in the transaction of the over's last ball.
+  - Runs are `SUM(runs + extras)` over the over's balls, extras included.
+  - One statement claims the over in `scored_overs` (`ON CONFLICT DO NOTHING`) and scores the over's predictions only if that claim inserted the row. That makes it exactly once, even if the hook runs twice or two runs race.
+  - Returns `{ innings, over, runs, bucket }`, or null if the over was already scored.
+- Void overs need no code: an over that is never bowled gets no `scored_overs` row, so its predictions keep `points` NULL.
+- `sim/simulator.ts`: the hook returns its result, and listeners get it as `BallEvent.overScored` (null on every other ball).
+- `realtime/hub.ts`: `broadcast(matchId, message)` for messages that aren't balls. It uses the same backpressure rules and leaves `lastSentSeq` (the replay's dedupe) alone.
+- `predictions/live.ts`: `scoredOverMessages` is an `onBall` listener, so it runs after the commit. After a scored over it sends `over_scored`, then `{"type":"leaderboard","leaderboard":[...]}` once the leaderboard query returns. That query runs in the background so it doesn't hold up the next ball; a failure is logged (type and code only).
+- `predictions/leaderboard.ts` and `predictions/routes.ts`: `GET /api/matches/:id/leaderboard`, no sign-in needed. Points per fan across all cycles; each entry is `{ rank, userId, name, points, predictions, exact, close }`. Ties share a rank (1, 2, 2, 4), then sort by name, then user id. Top 50. An unknown match gives 404 NOT_FOUND.
+- `server.ts`: `onOverComplete: scoreOver`. The leaderboard listener is registered after the ball broadcast, so the ball goes out first.
+- `predictions/queries.ts`: a valid token for a deleted user hit the foreign key `predictions_user_id_fkey` (23503) and returned 500. It now returns 401 UNAUTHORIZED "Authentication required".
+- `realtime/replay.ts` and `auth/middleware.ts` are untouched.
+- Docs: CLAUDE.md rule 2 (you write only the replay now); TASKS (T-009 tag, T-010 status, T-011 merged); API_SPEC (leaderboard entry and rules, 404, WebSocket `leaderboard`); PRD FR-LB-01; DB_SCHEMA (leaderboard query, claim-and-score statement, cost, void overs, broadcast order); ARCHITECTURE (key flow, decision rows 23 and 24).
+
+**Decisions (you confirmed them on 23 Dec):**
+1. Void means `points` NULL, not 0, as PRD §5 already said. A void prediction earns nothing and isn't counted in `predictions`.
+2. The documented `over_scored` message stays, and `leaderboard` follows it.
+3. Within a tie, order by name, then user id. Top 50.
+
+**Tests (new or changed):**
+- `predictions/scoring.test.ts`: buckets at 0, 5, 6, 10, 11 and 36 runs; all 9 predicted and actual pairs.
+- `predictions/leaderboard.test.ts`: ranks 1,2,2,4; 1,2,2,2,5; 1,1,3; all level; empty.
+- `predictions/scoring.integration.test.ts` (real simulator, test database): a 7-run over with a wide and a no-ball ("6-10": both neighbours get 3); an 11-run over with byes and leg-byes ("11+": "0-5" gets 0); all out mid-innings (the partial over is scored, overs 1.3 and 1.5 stay unscored); a reset (cycle 1's prediction stays unscored, cycle 2's is scored); the hook run a second time scores nothing; two hooks at once, the second gets null.
+- `predictions/leaderboard.integration.test.ts`: ranks 1, 2, 2, 4 with exact and close counts; empty list; 51 fans give 50 entries; 404; live order `ball` messages, `over_scored` (runs equal to the over's balls), then `leaderboard` (equal to the GET body).
+- `predictions/live.test.ts`: nothing for an ordinary ball; `over_scored` sent at once; a failed leaderboard query is logged and nothing more is sent.
+- `realtime/hub.test.ts`: 4 new `broadcast` tests. `sim/simulator.integration.test.ts`: 2 new (`overScored` reaches events and listeners). `predictions/predictions.integration.test.ts`: 1 new (deleted user's token: 401, nothing stored); its lock-wait helper moved to `testing/locks.ts`.
+
+**Verification (real output, 23 Dec):**
+- RED first: 12 tests failed for the expected reasons (missing modules, no `hub.broadcast`, leaderboard 404, 500 instead of 401, `overScored` undefined), and `live.test.ts` on the missing `live.js`.
+- Lint found one error (`no-unsafe-return` in `scoring.integration.test.ts`, fixed with a row type) and two files Prettier had not formatted (fixed with `prettier --write`).
+- First full `npm test`: 513 passed, 1 failed: `app.test.ts` timed out at 5 s. It cold-imports the whole server and takes about 3.4 s alone; it ran over only while I ran lint at the same time. Rerun with nothing else running: **41 files, 514 passed, 0 skipped**. It is close to its limit; if it fails again on a busy machine, give it a longer timeout.
+- Mutation check: with `AND EXISTS (SELECT 1 FROM claimed)` removed from `score-over.ts`, the "hook run again" test fails (a prediction added later got scored). File restored byte for byte.
+- Final checks from the root, run one after another: `npm run typecheck`, `npm run lint` (ESLint + Prettier) and `npm run build` exit 0; `npm test` **41 files, 514 passed, 0 skipped** (was 36 and 474 after T-009); the web app has no test files yet. Database tests ran on the local `krikbuzz_test` only.
+- No old test broke on the new messages. The load script ignores anything that isn't a ball (`load/load.ts:418`).
+
+**Not verified:**
+- Anything on Supabase, Render or Vercel.
+- The latency of an over's last ball on the live host. With scoring it takes about 6 round trips (BEGIN, SELECT … FOR UPDATE, the ball, the run total, claim-and-score, COMMIT): roughly 380 ms at the 63 ms measured earlier, against one round trip for other balls. The live load test will show it.
+- `close()` doesn't wait for a leaderboard query in flight; at shutdown that query may fail and log one "Leaderboard broadcast failed" line.
+
 ---
 
 ## Status
@@ -240,7 +287,9 @@
 | T-007 WebSocket hub (replay: you) | Hub done, verified locally, pushed; replay pending | `602a2cf` |
 | T-008 load script | Built; passes locally with 50 and 200 clients; now splits server and network time and removes the clock offset; live run pending (you) | `602a2cf`, this commit |
 | Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally, pushed | `33bebea` |
-| Ball latency (one statement per ball), `sentAt`, admin password reset | Done, verified locally | `perf: ball broadcast latency, sentAt and admin password reset` |
+| Ball latency (one statement per ball), `sentAt`, admin password reset | Done, verified locally, pushed | `36aeb50` |
+| T-009 predictions (lock designed by you) | Done, verified locally, pushed | `7c408fc` |
+| T-010 scoring and leaderboard (T-011 merged in) | Done, verified locally | `feat: T-010 scoring and leaderboard` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -341,7 +390,7 @@ Every error is `{ "error": { "code", "message" } }`. Extra rules the spec doesn'
 4. Smoke script WebSocket check: **done 23 Dec.** It passed as soon as the socket opened, so a missing demo match (4004 comes after `open`) went unnoticed; each socket must now stay open 2 s.
 
 ## Work you implement personally (later tasks)
-- Prediction locking (T-009) and WebSocket reconnect replay (T-007).
+- WebSocket reconnect replay (T-007). The prediction lock (T-009) was designed by you and written by Claude Code (23 Dec).
 
 ## T-004 (deploy readiness)
 **Brief:** compared on 22 Dec (see "Brief comparison"). `docs/*.local.md` is git-ignored (confirmed with `git check-ignore`).

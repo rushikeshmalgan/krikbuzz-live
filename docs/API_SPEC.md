@@ -97,6 +97,7 @@ Server → client messages:
 - `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line)
 - `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }`
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
+- `{ "type": "leaderboard", "leaderboard": [ ... ] }` (ours, T-010): sent after each `over_scored`, with the same entries as `GET /api/matches/:id/leaderboard`. It needs one more query, so it follows a moment later; if that query fails, it is not sent and fans keep the previous leaderboard.
 
 Replay on connect (missed balls since `since`, then live):
 1. Subscribe the socket to the match room in buffering mode **before** reading the backlog; live events that arrive meanwhile are buffered.
@@ -129,8 +130,12 @@ ASSUMPTIONS: the status codes above; any upcoming over may be predicted (the bri
 
 ### GET /api/matches/:id/leaderboard  **[contract: path]**  (FR-LB-01, brief M4)
 Auth: none
-Success: 200 `{ "leaderboard": [ { "rank": 1, "userId", "name", "points": 23, "predictions": 5 } ] }` (shape ours: the brief gives none)
-Points accumulate across all cycles of the match.
+Success: 200 `{ "leaderboard": [ { "rank": 1, "userId", "name", "points": 23, "predictions": 5, "exact": 2, "close": 1 } ] }` (shape ours: the brief gives none)
+Errors: 404 NOT_FOUND (unknown match)
+Points accumulate across all cycles of the match. Rules (ours, 23 Dec):
+- `predictions` counts scored predictions only: a void one (its over was never bowled) earns nothing and is not counted. `exact` counts those that earned 10 points, `close` those that earned 3.
+- Fans with the same points share a rank, and the next rank skips (1, 2, 2, 4). Within a tie they are listed by name, then `userId`, so the order is stable.
+- Top 50. A fan with no scored prediction is not listed; a match with none gives `[]`.
 
 ### POST /api/matches/:id/chat  **[contract]**  (FR-CHAT-01..03, brief M5)
 Auth: fan or admin

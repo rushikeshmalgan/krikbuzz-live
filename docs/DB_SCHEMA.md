@@ -106,7 +106,7 @@ An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it lo
 - Feed (REST, brief: every ball after `since` in one response): `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq` with **no LIMIT** (uses the primary key). Retention keeps this to at most about two cycles of balls.
 - WebSocket replay (internal paging): the same query with `LIMIT 500`, repeated with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, both naturally start at the oldest retained ball (gaps from retention are historical and allowed).
 - Is an over open for predictions: read `cycle, state` from `matches` under `FOR SHARE` (see "Prediction insert"). The lock is decided from `matches.state`, **not** by searching `balls`.
-- Leaderboard (all cycles: points accumulate across match loops): `SELECT u.id, u.name, SUM(p.points), COUNT(*), MIN(p.created_at) FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY 3 DESC, 5 ASC LIMIT 50`.
+- Leaderboard (all cycles: points accumulate across match loops; `leaderboard.ts`): `SELECT u.id, u.name, SUM(p.points), COUNT(*), COUNT(*) FILTER (WHERE p.points = 10) AS exact, COUNT(*) FILTER (WHERE p.points = 3) AS close FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY SUM(p.points) DESC, u.name, u.id LIMIT 50`. Shared ranks (1, 2, 2, 4) are worked out in code (`withRanks`, a pure function). `points IS NOT NULL` leaves out unscored and void predictions.
 
 ## Insert a ball (one statement; with scoring, one transaction)
 An ordinary ball is ONE statement (`WRITE_BALL` in `simulator.ts`), so one round trip to the database, and all or nothing like a transaction. The simulator remembers the match as its last ball left it and works the next ball out in memory; the UPDATE's WHERE is the guard.
@@ -144,24 +144,31 @@ SELECT team_a, team_b, status, cycle, last_seq, overs_per_innings, state FROM ma
 SELECT COALESCE(SUM(runs + extras), 0) FROM balls
   WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4;
 --    bucket = pure function of those runs (in code).
--- 5. Claim the over for scoring.
-INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket)
-  VALUES ($1, $2, $3, $4, $runs, $bucket)
+-- 5-6. Claim the over for scoring and, only if this claim inserted the row, score every
+--    unscored prediction for that over: one statement (CLAIM_AND_SCORE in score-over.ts).
+--    $7-$9 are what a "0-5", "6-10" and "11+" prediction earn for this bucket (pure
+--    pointsFor, in code).
+WITH claimed AS (
+  INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket)
+  VALUES ($1, $2, $3, $4, $5, $6)
   ON CONFLICT DO NOTHING
-  RETURNING match_id;
--- 6. Only if step 5 returned a row: score every unscored prediction for that over.
-UPDATE predictions
-  SET points = CASE WHEN bucket = $bucket THEN 10
-                    WHEN bucket = ANY($adjacentBuckets) THEN 3
-                    ELSE 0 END
-  WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4 AND points IS NULL;
+  RETURNING over_no
+), scored AS (
+  UPDATE predictions
+  SET points = CASE bucket WHEN '0-5' THEN $7 WHEN '6-10' THEN $8 WHEN '11+' THEN $9 END
+  WHERE match_id=$1 AND cycle=$2 AND innings=$3 AND over_no=$4 AND points IS NULL
+    AND EXISTS (SELECT 1 FROM claimed)
+)
+SELECT over_no FROM claimed;
 COMMIT;
 ```
+- **Cost:** an over's last ball takes six round trips (BEGIN, the lock, the ball, the run total, claim-and-score, COMMIT): about 380 ms at a 63 ms round trip. Every other ball takes one.
+- **Void overs:** an over that is never bowled (the innings ended early) gets no `scored_overs` row, so its predictions keep `points` NULL: they earn nothing and the leaderboard leaves them out.
 - **Why one statement:** every statement is a network round trip to the database, and fans wait for all of them. A ball used to take five (BEGIN, SELECT ... FOR UPDATE, UPDATE, INSERT, COMMIT). Measured 23 Dec with a 63 ms round trip: 281 ms from the transaction's start to the broadcast before, 64 ms (median) from the bowling now.
 - **Why the guard is enough:** only three statements change a match: a ball (`last_seq + 1`), `/simulate` stop or start (`status`) and `/simulate` reset (`cycle + 1`); the seed never overwrites a match. `last_seq` and `cycle` only grow, so a live match at the remembered `last_seq` and `cycle` is exactly the match the ball was worked out from. An UPDATE that had to wait for another transaction checks its WHERE again on the row that transaction left (READ COMMITTED).
 - **Why one transaction with scoring:** a crash must never leave a completed over unscored. The ball and its scoring are saved together or not at all; after a crash the simulator resumes from the last committed state.
-- `scored_overs` + `ON CONFLICT DO NOTHING` is the second guard: even if the same over were processed twice (for example two server instances briefly overlapping during a deploy), only the first insert returns a row, so points are written once.
-- Broadcast `ball`, then `over_scored` (if the over was scored), only **after** the statement or the COMMIT has returned, so no client sees data the database doesn't have. If it fails, nothing is broadcast, and the next ball reads the match again under the lock.
+- `scored_overs` + `ON CONFLICT DO NOTHING` is the second guard: even if the same over were processed twice (for example two server instances briefly overlapping during a deploy), only the first insert returns a row, so points are written once. A second run that races the first waits for its insert, then finds the row: it scores nothing.
+- Broadcast `ball`, then `over_scored` (if the over was scored), then the leaderboard, only **after** the statement or the COMMIT has returned, so no client sees data the database doesn't have. The leaderboard needs one more query (above), which runs in the background so the next ball isn't held up. If the ball fails, nothing is broadcast, and the next ball reads the match again under the lock.
 - `created_at` comes with the INSERT (since 23 Dec), so the column's `DEFAULT now()` is no longer used for balls. No migration was needed.
 
 ## Prediction insert (one transaction)

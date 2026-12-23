@@ -13,6 +13,7 @@ import { startServer, type RunningServer } from '../server.js';
 import type { Outcome } from '../sim/engine.js';
 import { createSimulator, type Simulator } from '../sim/simulator.js';
 import { TEST_ENV } from '../testing/env.js';
+import { waitUntilBlocked } from '../testing/locks.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -126,25 +127,6 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
     return rows;
   }
 
-  // Waits until another connection to the test database is blocked on a lock while running
-  // a query that matches `pattern` (SQL LIKE). This is how the race tests know the other
-  // side is really waiting for a row, not just slow. A lock wait shows up within milliseconds;
-  // the 2 s deadline keeps the failure message inside vitest's 5 s test timeout.
-  async function waitUntilBlocked(pattern: string): Promise<void> {
-    const deadline = Date.now() + 2000;
-    for (;;) {
-      const { rows } = await pool.query<{ n: string }>(
-        `SELECT count(*) AS n FROM pg_stat_activity
-           WHERE datname = current_database() AND pid <> pg_backend_pid()
-             AND wait_event_type = 'Lock' AND query LIKE $1`,
-        [pattern],
-      );
-      if (Number(rows[0]?.n) > 0) return;
-      if (Date.now() > deadline) throw new Error(`No query like ${pattern} waited for a lock`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-
   describe('accepted (201)', () => {
     it('answers { prediction } and stores it under the current cycle, filled in by the server', async () => {
       await pool.query("UPDATE matches SET cycle = 3 WHERE id = 'demo'");
@@ -255,6 +237,16 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
     });
   });
 
+  it('answers 401 UNAUTHORIZED for a valid token whose user no longer exists (not a 500)', async () => {
+    await pool.query('DELETE FROM users WHERE id = $1', [OTHER_FAN_ID]);
+
+    expect(await predict(otherFan, { innings: 1, over: 1, bucket: '0-5' })).toEqual({
+      status: 401,
+      body: { error: { code: 'UNAUTHORIZED', message: 'Authentication required' } },
+    });
+    expect(await storedPredictions()).toEqual([]);
+  });
+
   // The prediction's SELECT ... FOR SHARE against the simulator's one-statement ball
   // (WRITE_BALL), both on match 'demo' with over 2 next and not started. A gate transaction
   // fixes which of the two reaches the match row first.
@@ -270,7 +262,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
         await gate.query('BEGIN');
         await gate.query('LOCK TABLE predictions IN SHARE MODE');
         const prediction = predict(fan, { innings: 1, over: 2, bucket: '0-5' });
-        await waitUntilBlocked('%INSERT INTO predictions%');
+        await waitUntilBlocked(pool, '%INSERT INTO predictions%');
 
         let ballStored = false;
         const ball = sim.tick().then((event) => {
@@ -278,7 +270,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
           return event;
         });
         // The over's first ball can't move the match on while the prediction holds the row.
-        await waitUntilBlocked('%WITH moved%');
+        await waitUntilBlocked(pool, '%WITH moved%');
         expect(ballStored).toBe(false);
 
         await gate.query('COMMIT');
@@ -302,9 +294,9 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
         await gate.query('BEGIN');
         await gate.query("SELECT 1 FROM matches WHERE id = 'demo' FOR UPDATE");
         const ball = sim.tick();
-        await waitUntilBlocked('%WITH moved%');
+        await waitUntilBlocked(pool, '%WITH moved%');
         const prediction = predict(fan, { innings: 1, over: 2, bucket: '0-5' });
-        await waitUntilBlocked('%SELECT cycle, state FROM matches%');
+        await waitUntilBlocked(pool, '%SELECT cycle, state FROM matches%');
 
         await gate.query('COMMIT');
         expect((await ball)?.ball).toMatchObject({ over: 2, ballInOver: 1 });

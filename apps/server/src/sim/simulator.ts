@@ -12,7 +12,8 @@
 //
 // Hooks for later tasks:
 // - onOverComplete (T-010 scoring): runs INSIDE the transaction of an over's last ball,
-//   so a ball and its over's scoring are saved together or not at all.
+//   so a ball and its over's scoring are saved together or not at all. What it scored
+//   reaches the listeners as BallEvent.overScored.
 // - onBall listeners (T-007 WebSocket hub, T-014 AI commentary): run AFTER the commit,
 //   so nobody hears about a ball the database doesn't have.
 // Every ball is stored with a template commentary line; T-014 may replace it later.
@@ -31,11 +32,23 @@ import {
 } from './engine.js';
 import { teamSheet } from './teams.js';
 
+// What the scoring hook (T-010) scored in a ball's transaction: the over, its runs (extras
+// included) and its bucket.
+export interface OverScored {
+  innings: number;
+  over: number;
+  runs: number;
+  bucket: string;
+}
+
 export interface BallEvent {
   ball: Ball;
   overComplete: boolean;
   inningsComplete: boolean;
   matchComplete: boolean;
+  // The over this ball's transaction scored; null if it scored none (not an over's last ball,
+  // no hook, or the over had been scored already).
+  overScored: OverScored | null;
 }
 
 export type BallListener = (event: BallEvent) => void;
@@ -54,8 +67,9 @@ export interface SimulatorOptions {
   intervalMs: number;
   // Tests script outcomes; the live loop picks them at random.
   chooseOutcome?: () => Outcome;
-  // When set, an over's last ball takes the locked path, whose transaction runs this.
-  onOverComplete?: (context: OverCompleteContext) => Promise<void>;
+  // When set, an over's last ball takes the locked path, whose transaction runs this. It
+  // returns what it scored, or null if nothing.
+  onOverComplete?: (context: OverCompleteContext) => Promise<OverScored | null>;
 }
 
 export interface Simulator {
@@ -84,6 +98,13 @@ interface LockedMatch {
   last_seq: string;
   overs_per_innings: number;
   state: unknown;
+}
+
+// A ball stored on the locked path, with what the scoring hook scored in its transaction.
+interface LockedBall {
+  planned: PlannedBall;
+  row: BallRow;
+  overScored: OverScored | null;
 }
 
 // The next ball, worked out in memory; nothing is stored yet.
@@ -196,7 +217,7 @@ export function createSimulator({
 
   // The ball is committed: remember where it left the match (unless a later ball came back
   // first, as overlapping ticks can), then tell the listeners straight away.
-  function stored(planned: PlannedBall, row: BallRow): BallEvent {
+  function stored(planned: PlannedBall, row: BallRow, overScored: OverScored | null): BallEvent {
     if (known === null || Number(row.seq) > Number(known.lastSeq)) {
       known = {
         setup: planned.from.setup,
@@ -210,6 +231,7 @@ export function createSimulator({
       overComplete: planned.result.overComplete,
       inningsComplete: planned.result.inningsComplete,
       matchComplete: planned.result.matchComplete,
+      overScored,
     };
     notify(event);
     return event;
@@ -219,7 +241,7 @@ export function createSimulator({
     client: PoolClient,
     outcome: Outcome,
     createdAt: Date,
-  ): Promise<{ planned: PlannedBall; row: BallRow } | null> {
+  ): Promise<LockedBall | null> {
     // FOR UPDATE locks the match row until COMMIT: a second simulator (a deploy overlap)
     // or /simulate waits here, so the state can never be read twice and forked.
     const { rows } = await client.query<LockedMatch>(
@@ -239,8 +261,9 @@ export function createSimulator({
       throw new Error('The locked match did not take the ball');
     }
     const { ball, overComplete } = planned.result;
+    let overScored: OverScored | null = null;
     if (overComplete && onOverComplete !== undefined) {
-      await onOverComplete({
+      overScored = await onOverComplete({
         client,
         matchId,
         cycle: match.cycle,
@@ -248,12 +271,12 @@ export function createSimulator({
         over: ball.over,
       });
     }
-    return { planned, row };
+    return { planned, row, overScored };
   }
 
   async function lockedTick(outcome: Outcome, createdAt: Date): Promise<BallEvent | null> {
     const client = await pool.connect();
-    let result: { planned: PlannedBall; row: BallRow } | null;
+    let result: LockedBall | null;
     try {
       await client.query('BEGIN');
       result = await bowlLocked(client, outcome, createdAt);
@@ -276,7 +299,7 @@ export function createSimulator({
       known = null;
       return null;
     }
-    return stored(result.planned, result.row);
+    return stored(result.planned, result.row, result.overScored);
   }
 
   async function tick(): Promise<BallEvent | null> {
@@ -292,7 +315,8 @@ export function createSimulator({
           const { rows } = await pool.query<BallRow>(WRITE_BALL, writeParams(matchId, planned));
           const row = rows[0];
           if (row !== undefined) {
-            return stored(planned, row);
+            // Not an over's last ball with a hook set, so there is nothing scored.
+            return stored(planned, row, null);
           }
           // No row: the match changed since our last ball. Read it again, under the lock.
         }

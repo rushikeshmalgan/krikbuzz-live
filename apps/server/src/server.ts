@@ -5,6 +5,8 @@ import { createApp } from './app.js';
 import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
 import { DEMO_MATCH } from './db/seed.js';
+import { scoredOverMessages } from './predictions/live.js';
+import { scoreOver } from './predictions/score-over.js';
 import { createConnectionHandler } from './realtime/connection.js';
 import { createHub, type Hub } from './realtime/hub.js';
 import { createSimulator, type Simulator } from './sim/simulator.js';
@@ -41,18 +43,25 @@ export function startServer(config: Config): Promise<RunningServer> {
   const httpServer = createServer(app);
 
   // Bowls for the demo match whether or not anyone is connected. Each tick checks the
-  // match status in the database, so /simulate stop and start work through the row.
+  // match status in the database, so /simulate stop and start work through the row. Each
+  // over is scored inside the transaction of its last ball (T-010).
   const simulator = config.simulator.enabled
-    ? createSimulator({ pool, matchId: DEMO_MATCH.id, intervalMs: config.simulator.intervalMs })
+    ? createSimulator({
+        pool,
+        matchId: DEMO_MATCH.id,
+        intervalMs: config.simulator.intervalMs,
+        onOverComplete: scoreOver,
+      })
     : null;
 
   const hub = createHub();
   // onBall listeners run after the ball's COMMIT, so fans never hear of a ball the
   // database does not have. Registered before T-014's commentary listener: the ball goes
-  // out first.
+  // out first, then (after an over's last ball) over_scored and the leaderboard.
   simulator?.onBall((event) => {
     hub.broadcastBall(event.ball);
   });
+  simulator?.onBall(scoredOverMessages({ pool, hub }));
 
   // noServer: ws does not attach to the HTTP server itself; we decide below which upgrade
   // requests it gets. perMessageDeflate is off (also the ws default) on purpose: it would

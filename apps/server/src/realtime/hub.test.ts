@@ -303,6 +303,69 @@ describe('send', () => {
   });
 });
 
+describe('broadcast (messages other than balls: over_scored, leaderboard)', () => {
+  const overScored = { type: 'over_scored', innings: 1, over: 2, runs: 7, bucket: '6-10' };
+
+  it('sends the message as JSON to every fan of the match and to no other match', () => {
+    const hub = createHub();
+    const a = fan('demo');
+    const b = fan('demo');
+    const other = fan('other');
+    for (const each of [a, b, other]) {
+      hub.join(each.connection);
+    }
+
+    hub.broadcast('demo', overScored);
+
+    const expected = '{"type":"over_scored","innings":1,"over":2,"runs":7,"bucket":"6-10"}';
+    expect(a.socket.sent).toEqual([expected]);
+    expect(b.socket.sent).toEqual([expected]);
+    expect(other.socket.sent).toEqual([]);
+  });
+
+  it('serialises the message once however many fans watch, and not at all when nobody does', () => {
+    const hub = createHub();
+    hub.join(fan('demo').connection);
+    hub.join(fan('demo').connection);
+    const stringify = vi.spyOn(JSON, 'stringify');
+
+    hub.broadcast('demo', overScored);
+    hub.broadcast('nobody', overScored);
+
+    const calls = stringify.mock.calls.length;
+    stringify.mockRestore();
+    expect(calls).toBe(1);
+  });
+
+  it('leaves lastSentSeq alone: only balls have a seq, and the replay deduplicates balls by it', () => {
+    const hub = createHub();
+    const a = fan();
+    hub.join(a.connection);
+
+    hub.broadcastBall(ball(7));
+    hub.broadcast('demo', { type: 'leaderboard', leaderboard: [] });
+
+    expect(a.socket.sent).toHaveLength(2);
+    expect(a.connection.lastSentSeq).toBe(7);
+  });
+
+  it('drops a fan over the backpressure limit, as for balls; the others still get it', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const hub = createHub({ maxBufferedBytes: 1000 });
+    const slow = fan();
+    const fast = fan();
+    slow.socket.bufferedAmount = 1001;
+    hub.join(slow.connection);
+    hub.join(fast.connection);
+
+    hub.broadcast('demo', overScored);
+
+    expect(slow.socket.terminated).toBe(true);
+    expect(fast.socket.sent).toHaveLength(1);
+    expect(hub.fanCount('demo')).toBe(1);
+  });
+});
+
 describe('heartbeat', () => {
   it('pings every fan and marks it as waiting for a pong', () => {
     const hub = createHub();

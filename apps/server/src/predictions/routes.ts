@@ -1,9 +1,11 @@
 // POST /api/matches/:id/predictions (API_SPEC FR-PRED-01..03): any signed-in user, fan or admin.
+// GET /api/matches/:id/leaderboard (FR-LB-01): no sign-in needed.
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import { requireAuth } from '../auth/middleware.js';
 import { AppError } from '../http/errors.js';
 import { parseBody } from '../http/validate.js';
+import { leaderboardFor } from './leaderboard.js';
 import { createPrediction } from './queries.js';
 import { predictionBodySchema } from './schemas.js';
 
@@ -37,6 +39,14 @@ export function createPredictionsRouter({
       res.status(201).json({ prediction });
     },
   );
+
+  router.get('/:id/leaderboard', async (req, res) => {
+    const leaderboard = await leaderboardFor(pool, req.params.id);
+    if (leaderboard === null) {
+      throw new AppError(404, 'NOT_FOUND', 'Match not found');
+    }
+    res.status(200).json({ leaderboard });
+  });
 
   return router;
 }

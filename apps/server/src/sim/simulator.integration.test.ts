@@ -268,6 +268,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
             "INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket) VALUES ($1, $2, $3, $4, 0, '0-5')",
             [matchId, cycle, innings, over],
           );
+          return null;
         },
       });
 
@@ -285,7 +286,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       const heard: number[] = [];
       const sim = simulator({
         onOverComplete: () =>
-          failing ? Promise.reject(new Error('scoring failed')) : Promise.resolve(),
+          failing ? Promise.reject(new Error('scoring failed')) : Promise.resolve(null),
       });
       sim.onBall((event) => heard.push(event.ball.seq));
       await ticks(sim, 5);
@@ -302,6 +303,27 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       failing = false;
       const retry = await sim.tick();
       expect(retry?.ball).toMatchObject({ seq: 6, over: 1, ballInOver: 6 });
+    });
+
+    it('what the hook scored reaches the listeners as overScored; every other ball has null', async () => {
+      const scored = { innings: 1, over: 1, runs: 0, bucket: '0-5' };
+      const sim = simulator({ onOverComplete: () => Promise.resolve(scored) });
+      const heard: unknown[] = [];
+      sim.onBall((event) => heard.push(event.overScored));
+
+      const events = await ticks(sim, 7);
+
+      const expected = [null, null, null, null, null, scored, null];
+      expect(events.map((event) => event?.overScored)).toEqual(expected);
+      expect(heard).toEqual(expected);
+    });
+
+    it('a hook that scored nothing (the over was already scored) gives null', async () => {
+      const sim = simulator({ onOverComplete: () => Promise.resolve(null) });
+
+      const events = await ticks(sim, 6);
+
+      expect(events[5]).toMatchObject({ overComplete: true, overScored: null });
     });
   });
 

@@ -1,6 +1,7 @@
 // The WebSocket hub: one room per match, the live ball broadcast, backpressure, the
 // heartbeat and the connected-fan count. No database code here: server.ts calls
-// broadcastBall after each ball's commit, and connection.ts adds and removes fans.
+// broadcastBall after each ball's commit, predictions/live.ts calls broadcast after a scored
+// over, and connection.ts adds and removes fans.
 import { WebSocket } from 'ws';
 import { errorLabel } from '../log.js';
 import type { Ball } from '../matches/views.js';
@@ -61,6 +62,9 @@ export const HEARTBEAT_MS = 30_000;
 // at most about 150 balls) stays well below it.
 export const MAX_BUFFERED_BYTES = 256 * 1024;
 
+// A server -> client message other than a ball: a JSON object whose "type" names it.
+export type OutgoingMessage = { readonly type: string } & Readonly<Record<string, unknown>>;
+
 export interface HubOptions {
   heartbeatMs?: number;
   maxBufferedBytes?: number;
@@ -75,6 +79,10 @@ export interface Hub {
   fanCount(matchId: string): number;
   // Serialises the ball once and sends the same string to every fan of its match.
   broadcastBall(ball: Ball): void;
+  // Any other message (over_scored, leaderboard): serialised once and sent to every fan of the
+  // match with the same checks as a ball. No seq is recorded: only balls have one, and the
+  // replay orders and deduplicates balls by it, so these may go out at any point.
+  broadcast(matchId: string, message: OutgoingMessage): void;
   // Sends one ball frame to one fan, with the backpressure check, and records its seq.
   // false = not sent (the socket is closing or the fan was dropped). The replay will use it.
   send(connection: FanConnection, seq: number, frame: string): boolean;
@@ -119,7 +127,8 @@ export function createHub({
     console.warn(`WebSocket fan dropped (${reason}): match ${connection.matchId}`);
   }
 
-  function send(connection: FanConnection, seq: number, frame: string): boolean {
+  // One frame to one fan, with the backpressure check. false = not sent.
+  function deliver(connection: FanConnection, frame: string): boolean {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) {
       // Closing: its close event removes it from the room.
@@ -136,6 +145,13 @@ export function createHub({
       drop(connection, `send failed: ${errorLabel(error)}`);
       return false;
     }
+    return true;
+  }
+
+  function send(connection: FanConnection, seq: number, frame: string): boolean {
+    if (!deliver(connection, frame)) {
+      return false;
+    }
     connection.lastSentSeq = seq;
     return true;
   }
@@ -150,6 +166,17 @@ export function createHub({
     // A copy, because send() can drop a fan, which removes it from the room.
     for (const connection of [...room]) {
       send(connection, ball.seq, frame);
+    }
+  }
+
+  function broadcast(matchId: string, message: OutgoingMessage): void {
+    const room = rooms.get(matchId);
+    if (room === undefined) {
+      return;
+    }
+    const frame = JSON.stringify(message);
+    for (const connection of [...room]) {
+      deliver(connection, frame);
     }
   }
 
@@ -176,6 +203,7 @@ export function createHub({
     leave,
     fanCount: (matchId) => rooms.get(matchId)?.size ?? 0,
     broadcastBall,
+    broadcast,
     send,
     heartbeat,
     start() {
