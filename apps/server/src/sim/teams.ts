@@ -1,41 +1,43 @@
-// Fixed line-ups for the demo match. Kohli is left out on purpose: T-015 tests that
-// Ask refuses "What did Kohli score?" because he is not in the match data.
+// Fixed line-ups for the demo match. Every player is invented: the simulator makes up
+// every run and wicket, so none of it may be credited to a real cricketer.
+// T-015 asks Ask about "V. Halbe" (also invented, and in neither team) to check that it
+// refuses questions the match data can't answer.
 import type { TeamSheet } from './engine.js';
 
 const LINE_UPS: Record<string, TeamSheet> = {
   India: {
     name: 'India',
     batters: [
-      'R. Sharma',
-      'S. Gill',
-      'S. Iyer',
-      'K. L. Rahul',
-      'R. Pant',
-      'H. Pandya',
-      'R. Jadeja',
-      'A. Patel',
-      'K. Yadav',
-      'J. Bumrah',
-      'M. Siraj',
+      'K. Dhanraj',
+      'A. Sathe',
+      'N. Bhosale',
+      'S. Karnik',
+      'P. Chitnis',
+      'O. Joglekar',
+      'H. Sabnis',
+      'M. Gokhale',
+      'I. Wagle',
+      'Y. Kamath',
+      'T. Pillai',
     ],
-    bowlers: ['J. Bumrah', 'M. Siraj', 'H. Pandya', 'K. Yadav', 'R. Jadeja'],
+    bowlers: ['T. Pillai', 'Y. Kamath', 'I. Wagle', 'M. Gokhale', 'O. Joglekar'],
   },
   Australia: {
     name: 'Australia',
     batters: [
-      'T. Head',
-      'M. Marsh',
-      'S. Smith',
-      'M. Labuschagne',
-      'G. Maxwell',
-      'J. Inglis',
-      'M. Stoinis',
-      'P. Cummins',
-      'M. Starc',
-      'A. Zampa',
-      'J. Hazlewood',
+      'L. Brockway',
+      'J. Tennant',
+      'O. Pellow',
+      'R. Ashdown',
+      'N. Kettering',
+      'H. Calloway',
+      'E. Rourke',
+      'D. Fairweather',
+      'C. Prescott',
+      'T. Wexley',
+      'A. Thornbury',
     ],
-    bowlers: ['M. Starc', 'J. Hazlewood', 'P. Cummins', 'A. Zampa', 'M. Stoinis'],
+    bowlers: ['A. Thornbury', 'T. Wexley', 'C. Prescott', 'D. Fairweather', 'H. Calloway'],
   },
 };
 

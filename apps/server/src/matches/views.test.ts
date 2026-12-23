@@ -14,11 +14,12 @@ const row: BallRow = {
   extras: 0,
   extra_type: null,
   wicket: false,
-  batter: 'R. Sharma',
-  bowler: 'M. Starc',
+  batter: 'K. Dhanraj',
+  bowler: 'C. Prescott',
   score_runs: 27,
   score_wkts: 1,
-  commentary: null,
+  commentary: 'C. Prescott to K. Dhanraj, FOUR!',
+  commentary_source: 'template',
   created_at: new Date('2026-12-22T10:00:00.000Z'),
 };
 
@@ -36,12 +37,19 @@ describe('toBall (API_SPEC Ball object, same in REST and WebSocket)', () => {
       extras: 0,
       extraType: null,
       wicket: false,
-      batter: 'R. Sharma',
-      bowler: 'M. Starc',
+      batter: 'K. Dhanraj',
+      bowler: 'C. Prescott',
       score: { runs: 27, wickets: 1, overs: '2.4', runRate: 10.13 },
-      commentary: null,
+      commentary: 'C. Prescott to K. Dhanraj, FOUR!',
+      commentarySource: 'template',
       createdAt: '2026-12-22T10:00:00.000Z',
     });
+  });
+
+  it('a ball stored before migration 002 has no commentary and no source', () => {
+    const old = { ...row, commentary: null, commentary_source: null };
+
+    expect(toBall(old)).toMatchObject({ commentary: null, commentarySource: null });
   });
 
   it('a wide before the first legal ball of over 3 shows "2.0" overs', () => {

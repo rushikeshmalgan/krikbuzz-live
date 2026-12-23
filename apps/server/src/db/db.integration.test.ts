@@ -52,8 +52,8 @@ describe.skipIf(testUrl === undefined || testUrl === '')('database (TEST_DATABAS
   }
 
   describe('migrations', () => {
-    it('the first run applies 001 and creates every table', async () => {
-      expect(firstRun.applied).toEqual(['001_initial_schema.sql']);
+    it('the first run applies every migration in order and creates every table', async () => {
+      expect(firstRun.applied).toEqual(['001_initial_schema.sql', '002_commentary_source.sql']);
       expect(await tableNames()).toEqual([
         'balls',
         'chat_messages',
@@ -79,14 +79,15 @@ describe.skipIf(testUrl === undefined || testUrl === '')('database (TEST_DATABAS
       const dir = await mkdtemp(path.join(tmpdir(), 'krikbuzz-bad-migration-'));
       try {
         await cp(MIGRATIONS_DIR, dir, { recursive: true });
+        // 999: after every real migration, so it is the only one still pending.
         await writeFile(
-          path.join(dir, '002_broken.sql'),
+          path.join(dir, '999_broken.sql'),
           'CREATE TABLE half_done (id int);\nSELECT 1 / 0;\n',
         );
 
-        await expect(runMigrations(pool, dir)).rejects.toThrow(/002_broken\.sql/);
+        await expect(runMigrations(pool, dir)).rejects.toThrow(/999_broken\.sql/);
 
-        const recorded = await pool.query("SELECT 1 FROM schema_migrations WHERE version = '002'");
+        const recorded = await pool.query("SELECT 1 FROM schema_migrations WHERE version = '999'");
         expect(recorded.rowCount).toBe(0);
         expect(await tableNames()).not.toContain('half_done');
       } finally {
@@ -125,6 +126,64 @@ describe.skipIf(testUrl === undefined || testUrl === '')('database (TEST_DATABAS
         });
       });
     });
+  });
+
+  describe('commentary_source (migration 002)', () => {
+    // Inserts one ball with the given commentary and source into match 'c3'.
+    async function insertBall(
+      tx: PoolClient,
+      seq: number,
+      commentary: string | null,
+      source: string | null,
+    ): Promise<void> {
+      await tx.query(
+        `INSERT INTO balls (match_id, seq, cycle, innings, over_no, ball_in_over, legal, runs,
+                            batter, bowler, score_runs, score_wkts, commentary, commentary_source)
+         VALUES ('c3', $1, 1, 1, 1, 1, true, 0, 'x', 'y', 0, 0, $2, $3)`,
+        [seq, commentary, source],
+      );
+    }
+
+    it("accepts 'template' and 'ai' with a line, and no line with no source (balls stored before 002)", async () => {
+      await inRolledBackTransaction(async (tx) => {
+        await tx.query("INSERT INTO matches (id, team_a, team_b) VALUES ('c3', 'A', 'B')");
+
+        await insertBall(tx, 1, 'A to B, no run.', 'template');
+        await insertBall(tx, 2, 'An AI line.', 'ai');
+        await insertBall(tx, 3, null, null);
+
+        const { rows } = await tx.query('SELECT commentary_source FROM balls ORDER BY seq');
+        expect(rows).toEqual([
+          { commentary_source: 'template' },
+          { commentary_source: 'ai' },
+          { commentary_source: null },
+        ]);
+      });
+    });
+
+    it("rejects any source other than 'template' or 'ai' (23514)", async () => {
+      await inRolledBackTransaction(async (tx) => {
+        await tx.query("INSERT INTO matches (id, team_a, team_b) VALUES ('c3', 'A', 'B')");
+
+        await expect(insertBall(tx, 1, 'A line.', 'llm')).rejects.toMatchObject({ code: '23514' });
+      });
+    });
+
+    it.each([
+      ['a line with no source', 'A line.', null],
+      ['a source with no line', null, 'template'],
+    ])(
+      'rejects %s: a line and its source are stored together (23514)',
+      async (_label, commentary, source) => {
+        await inRolledBackTransaction(async (tx) => {
+          await tx.query("INSERT INTO matches (id, team_a, team_b) VALUES ('c3', 'A', 'B')");
+
+          await expect(insertBall(tx, 1, commentary, source)).rejects.toMatchObject({
+            code: '23514',
+          });
+        });
+      },
+    );
   });
 
   describe('seed', () => {

@@ -1,20 +1,22 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** T-005 pushed (`564d870`); web build dependencies for Vercel (see below); next: template commentary and fictional line-ups.
-**Next exact action:** template commentary and fictional line-ups; then the T-004 dashboard steps (deploy), then T-007 (WebSocket hub; you write the replay).
+**Current task:** template commentary and fictional line-ups done (see below). Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, and this commit.
+**Next exact action (you):** run migration 002 on Supabase: `npm run migrate` from the repo root (see "Template commentary and fictional line-ups"). Then the T-004 dashboard steps (deploy), then T-007 (WebSocket hub; you write the replay).
 
 ## Decisions (23 Dec, yours)
 1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
 2. **Auth rate limit default (#6):** raised from 10 to 120 in code (`AUTH_RATE_LIMIT_MAX`). Recorded in API_SPEC, PRD, `.env.example`, ARCHITECTURE row 17.
 3. **All other ASSUMPTIONS in "Brief comparison" are accepted for now:** #2 bare array, #7 status codes, #11 simulate body, #12 predictions details, #13 chat limit per user, #14 retention for old `since`, #15 five overs.
+4. **Template commentary now, AI later (updates #1):** the simulator writes a template line with every ball, with its source in a new column `balls.commentary_source` ('template' or 'ai', migration 002). T-014 adds the LLM line after the broadcast while fans are connected (source 'ai').
+5. **Invented players:** the line-ups use invented names, and T-015's refusal test asks about another invented player ("V. Halbe").
 
 ## T-005 (23 Dec): simulator and matches endpoints
 **Built:**
 - `src/sim/engine.ts`: pure rules. `bowl(state, outcome, setup)` returns the ball, the next state and flags (over, innings, match complete). Wides, no-balls (1 extra + bat runs), byes, leg-byes and wickets; overs count legal balls only; strike rotation; an innings ends at 10 wickets, when 5 overs run out, or when the chasing side passes the target; a weighted random outcome table for the live loop.
-- `src/sim/score.ts`: overs notation and run rate. `src/sim/teams.ts`: India and Australia line-ups (no Kohli, for the T-015 refusal test).
+- `src/sim/score.ts`: overs notation and run rate. `src/sim/teams.ts`: India and Australia line-ups (invented players since 23 Dec).
 - `src/sim/simulator.ts`: one ball = one transaction: `SELECT ... FOR UPDATE` on the match row, then bump `last_seq`, insert the ball, save the state, call the scoring hook if the over completed, run retention if the cycle ended, `COMMIT`, then notify listeners. Loop: a ball every `SIM_INTERVAL_MS` (default 2500, max 3000), start-to-start, with or without clients; a failed tick is logged (error type and code only) and the loop carries on.
-- **Hooks left for later:** `onOverComplete` (T-010 scoring) runs inside the over's last-ball transaction; `simulator.onBall` (T-007 hub, T-014 commentary) runs after the commit. `commentary` is stored as NULL.
+- **Hooks left for later:** `onOverComplete` (T-010 scoring) runs inside the over's last-ball transaction; `simulator.onBall` (T-007 hub, T-014 commentary) runs after the commit. `commentary` was stored as NULL (a template line since the follow-up below).
 - `src/matches/`: `GET /api/matches` (bare array), `GET /api/matches/:id/balls?since=` (every ball after `since`, no paging), `POST /api/matches/:id/simulate` (admin; start/stop/reset; no body = start). One `toBall` view for REST and, later, the WebSocket.
 - `server.ts` starts the loop for `demo` once the port is listening and stops it first in `close()` (a ball in progress finishes before the pool closes). `SIM_ENABLED=false` in test environments.
 - `auth/middleware.ts` unchanged. No schema change, no new dependency.
@@ -26,9 +28,9 @@
 4. `since` accepts at most 15 digits (every such number is exact in JSON); 16 or more is 400.
 5. `reset` always starts a new cycle, even right after another reset, and applies the same retention.
 6. The first ball comes one interval after the server starts, not immediately.
-7. Real player names in the line-ups (as in the API_SPEC example).
+7. ~~Real player names in the line-ups~~: replaced by invented names the same day (decision 5).
 
-**Open question for you:** REST balls show `commentary` but not its `source`. Showing `source` in REST needs a new column (`balls.commentary_source`), which is a schema change: decide in T-014.
+**Open question (resolved 23 Dec):** REST now shows `commentarySource`, stored in the new column `balls.commentary_source` (migration 002).
 
 **Verification (real output, 23 Dec):**
 - `npm run typecheck`, `npm run lint` (ESLint + Prettier), `npm run build`: exit 0.
@@ -36,6 +38,20 @@
 - New tests: engine (wides and no-balls in an over, byes, strike rotation, wickets, bowler rotation, innings ends at 10 wickets, at 5 overs and on passing the target, cycle end, a 5,000-ball seeded invariant run), score, team sheets, views, config; simulator on the test database (API shape, stopped and unknown match, restart mid-over with no seq gap, hook inside the transaction and once per over, hook failure rolls everything back, listeners after the commit, a throwing listener, cycles, retention, two simulators at once, the loop and stop, recovery after a failed tick); routes (401, 403, 400 on 6 bad `since` values and on bad bodies, 404, bare array, live score, no paging over 70 balls, stop, start, reset, reset retention, the server's own loop with no client).
 - Built server (`dist`) against the local test database with `SIM_INTERVAL_MS=200`: balls kept arriving with no client connected; `GET /api/matches` 200; `since=abc` 400; unknown match 404; simulate without a token 401, as a fan 403; `stop` left `lastSeq` at 14; `reset` gave cycle 2 and balls 15, 16, 17 at over 1, balls 1 to 3.
 - Not verified: anything on Supabase, Render or Vercel (nothing deployed); the loop over hours (T-008b).
+
+## Template commentary and fictional line-ups (23 Dec)
+**Built:**
+- `src/sim/commentary.ts` (pure): `templateCommentary(before, result, setup)` gives "<bowler> to <batter>, <what happened>" for runs, FOUR!, SIX!, OUT!, wides, no-balls (with any runs off the bat), byes and leg-byes. The last ball of an innings adds the total and the target; the last ball of the match adds the result (win by wickets or runs, or a tie). It takes the state from before the ball, because after a match's last ball the state is already the next cycle's.
+- The simulator stores that line with every ball, `commentary_source = 'template'`, in the same INSERT. The Ball object (REST and WebSocket) has a new field `commentarySource`.
+- Migration `002_commentary_source.sql`: `balls.commentary_source text CHECK IN ('template','ai')`, nullable (balls stored before 002 have no line), plus `balls_commentary_has_source CHECK ((commentary IS NULL) = (commentary_source IS NULL))`, so a line never exists without its source or the other way round.
+- `src/sim/teams.ts`: invented players for India and Australia; "V. Halbe" (invented) is in neither team, for T-015.
+- Docs: API_SPEC (Ball example, field rules, WebSocket `commentary` message), PRD FR-AI-01, DB_SCHEMA, ARCHITECTURE (rows 7 and 18), TASKS (T-005, T-014, T-015).
+
+**Run on Supabase (you):** from the repo root, `npm run migrate`. It reads `DATABASE_URL` from `.env`. Expected: `Applied 002_commentary_source.sql`; a second run prints `No pending migrations. The database is up to date.`
+- The migration is safe to run before the new code is deployed: the old code never writes the new column, and its rows (no line, no source) satisfy the new constraint.
+- Until it runs, a server running this commit fails every ball (column `commentary_source` does not exist) and `GET /balls` answers 500. So run it before, or right after, the next deploy.
+
+**Verification (real output, 23 Dec):** typecheck, lint and build exit 0; `npm test`: server **25 files, 326 passed, 0 skipped** (was 296; 30 new). New or changed tests: 24 commentary lines; invented line-ups; migration 002 applied in order, both constraints (bad source, a line without a source, a source without a line); the stored ball's line and source; the innings and match lines in the stored balls; REST returns the line and source (checked to fail without the column). Built server (`dist`) on the local test database: balls carry invented names and their line, e.g. `"commentary":"T. Wexley to N. Bhosale, no run.","commentarySource":"template"`. The migration ran only on the local test database.
 
 ## Web build dependencies for Vercel (23 Dec)
 - `apps/web/package.json` now declares `typescript` (`~6.0.3`) and `@types/node` (`^22.20.8`) as devDependencies, the root's specifiers; the lockfile already had 6.0.3 and 22.20.8. `@types/react` (19.3.4) and `@types/react-dom` (19.3.0) were already declared there, matching the lockfile.
@@ -61,7 +77,8 @@
 | Brief comparison pushed | Done, pushed (23 Dec) | `c1719ec` |
 | Auth limit default 120, commentary decision recorded | Done, pushed | `564d870` |
 | T-005 simulator and matches endpoints | Done, verified, pushed | `564d870` |
-| Web build dependencies for Vercel | Done, verified locally | `fix: web build dependencies for Vercel` |
+| Web build dependencies for Vercel | Done, verified locally, pushed | `8d48cf1` |
+| Template commentary, invented line-ups, migration 002 | Done, verified locally; migration not yet run on Supabase | `feat: template commentary and fictional line-ups` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -183,4 +200,5 @@ Live settings to use: `AUTH_RATE_LIMIT_MAX=120` on Render (the brief requires no
 New hashes use cost 10 (was 12): cost 12 took about 0.4 s per login even locally, and the free Render instance has far less CPU. The dummy hash for unknown emails comes from the same `hashPassword`, so it has the same cost (a test checks this). Existing cost-12 hashes still verify, because each hash stores its own cost (unit test plus a login test with a cost-12 user). The admin already seeded in Supabase keeps its cost-12 hash: it works, its login is just slower. It is not re-hashed.
 
 ## Remaining blockers
+- Migration 002 on Supabase (`npm run migrate`, you), before or right after the next deploy.
 - Nothing is live yet (T-004 dashboards). With T-005 in, the live server will bowl as soon as it is deployed.

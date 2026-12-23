@@ -27,13 +27,15 @@ export interface BallRow {
   score_runs: number;
   score_wkts: number;
   commentary: string | null;
+  // Migration 002. NULL only for balls stored before it, which have no commentary either.
+  commentary_source: 'template' | 'ai' | null;
   created_at: Date;
 }
 
 // The column list for SELECT ... and INSERT ... RETURNING, so every query returns a BallRow.
 export const BALL_COLUMNS =
   'match_id, seq, cycle, innings, over_no, ball_in_over, legal, runs, extras, extra_type, ' +
-  'wicket, batter, bowler, score_runs, score_wkts, commentary, created_at';
+  'wicket, batter, bowler, score_runs, score_wkts, commentary, commentary_source, created_at';
 
 export interface Ball {
   seq: number;
@@ -51,6 +53,8 @@ export interface Ball {
   bowler: string;
   score: Score;
   commentary: string | null;
+  // 'template' when the ball is stored; 'ai' once T-014 replaces the line.
+  commentarySource: BallRow['commentary_source'];
   createdAt: string;
 }
 
@@ -79,6 +83,7 @@ export function toBall(row: BallRow): Ball {
     bowler: row.bowler,
     score: score(row.score_runs, row.score_wkts, legalBalls),
     commentary: row.commentary,
+    commentarySource: row.commentary_source,
     createdAt: row.created_at.toISOString(),
   };
 }

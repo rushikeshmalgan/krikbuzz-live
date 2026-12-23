@@ -136,6 +136,8 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
           extraType: 'wide',
           ballInOver: 1,
           score: { runs: 5, wickets: 0, overs: '0.1', runRate: 30 },
+          commentary: 'A. Thornbury to K. Dhanraj, wide.',
+          commentarySource: 'template',
         });
       });
 

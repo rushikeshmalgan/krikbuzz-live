@@ -45,7 +45,10 @@ CREATE TABLE balls (
   score_runs   int NOT NULL,
   score_wkts   smallint NOT NULL,
   commentary   text,
+  commentary_source text CHECK (commentary_source IN ('template','ai')),  -- 002: 'template' with the ball, 'ai' from T-014
   created_at   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT balls_commentary_has_source
+    CHECK ((commentary IS NULL) = (commentary_source IS NULL)),  -- 002: a line and its source go together
   PRIMARY KEY (match_id, seq)                 -- also the replay index
 );
 CREATE INDEX balls_over_idx ON balls (match_id, cycle, innings, over_no);
@@ -80,6 +83,8 @@ CREATE TABLE chat_messages (
 CREATE INDEX chat_match_idx ON chat_messages (match_id, created_at DESC);
 ```
 
+**Migrations:** `001_initial_schema.sql` creates everything above except the lines marked 002; `002_commentary_source.sql` (23 Dec) adds `balls.commentary_source` and `balls_commentary_has_source`. The column is nullable because balls stored before 002 have no commentary; every ball stored since has a template line.
+
 ## Why the `cycle` column
 The demo match loops forever, so "innings 1, over 3" happens again every cycle. Predictions and scoring are keyed by cycle, so a prediction from the last loop can't block or score in this one. The API body stays `{innings, over, bucket}` as the contract says; the server fills in the current cycle. `/simulate reset` also starts a new cycle (innings 1, over 1); seq keeps counting up and earlier predictions keep their original cycle.
 
@@ -113,7 +118,8 @@ SELECT team_a, team_b, status, cycle, overs_per_innings, state FROM matches WHER
 -- 1. Next seq, the new simulator state and (after innings 2) the next cycle.
 UPDATE matches SET last_seq = last_seq + 1, cycle = $cycle, state = $state, updated_at = now()
   WHERE id = $1 RETURNING last_seq;
--- 2. The ball itself, with that seq (commentary NULL: written after the broadcast, T-014).
+-- 2. The ball itself, with that seq and its template commentary line (commentary_source = 'template';
+--    T-014 may replace it with an AI line after the broadcast).
 INSERT INTO balls (...) VALUES (..., <that last_seq>, ...);
 -- 3. Only if this ball completes an over (the 6th legal ball, or the innings ends mid-over):
 --    total runs for the over, extras included.

@@ -4,10 +4,12 @@
 // Hooks for later tasks:
 // - onOverComplete (T-010 scoring): runs INSIDE the transaction of an over's last ball,
 //   so a ball and its over's scoring are saved together or not at all.
-// - onBall listeners (T-007 WebSocket hub, T-014 commentary): run AFTER the commit,
+// - onBall listeners (T-007 WebSocket hub, T-014 AI commentary): run AFTER the commit,
 //   so nobody hears about a ball the database doesn't have.
+// Every ball is stored with a template commentary line; T-014 may replace it later.
 import type { Pool, PoolClient } from 'pg';
 import { BALL_COLUMNS, toBall, type Ball, type BallRow } from '../matches/views.js';
+import { templateCommentary } from './commentary.js';
 import { bowl, parseState, pickOutcome, type MatchSetup, type Outcome } from './engine.js';
 import { teamSheet } from './teams.js';
 
@@ -103,8 +105,10 @@ export function createSimulator({
       oversPerInnings: match.overs_per_innings,
       teams: [teamSheet(match.team_a), teamSheet(match.team_b)],
     };
-    const result = bowl(parseState(match.state), chooseOutcome(), setup);
+    const before = parseState(match.state);
+    const result = bowl(before, chooseOutcome(), setup);
     const { ball } = result;
+    const commentary = templateCommentary(before, result, setup);
     // The last ball of a cycle still belongs to it; the match moves on to the next one.
     const nextCycle = result.matchComplete ? match.cycle + 1 : match.cycle;
 
@@ -118,11 +122,12 @@ export function createSimulator({
       throw new Error('The match row disappeared while it was locked');
     }
 
-    // commentary stays NULL: the commentary hook (T-014) writes it after the broadcast.
+    // The template line goes in with the ball, so every ball has commentary from the start.
     const inserted = await client.query<BallRow>(
       `INSERT INTO balls (match_id, seq, cycle, innings, over_no, ball_in_over, legal, runs,
-                          extras, extra_type, wicket, batter, bowler, score_runs, score_wkts)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                          extras, extra_type, wicket, batter, bowler, score_runs, score_wkts,
+                          commentary, commentary_source)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'template')
        RETURNING ${BALL_COLUMNS}`,
       [
         matchId,
@@ -140,6 +145,7 @@ export function createSimulator({
         ball.bowler,
         ball.scoreRuns,
         ball.scoreWickets,
+        commentary,
       ],
     );
     const row = inserted.rows[0];

@@ -104,11 +104,12 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
         extras: 0,
         extraType: null,
         wicket: false,
-        batter: 'R. Sharma',
-        bowler: 'M. Starc',
+        batter: 'K. Dhanraj',
+        bowler: 'A. Thornbury',
         score: { runs: 4, wickets: 0, overs: '0.1', runRate: 24 },
-        // Written later by the commentary hook (T-014), after the ball is broadcast.
-        commentary: null,
+        // The template line is stored with the ball; T-014 may replace it with an AI line.
+        commentary: 'A. Thornbury to K. Dhanraj, FOUR!',
+        commentarySource: 'template',
         createdAt: event?.ball.createdAt,
       });
       expect(event?.ball.createdAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
@@ -273,6 +274,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
         over: 1,
         ballInOver: 1,
       });
+      // The lines of the innings' and the match's last balls say so (0 runs each: a tie).
+      expect(events[5]?.ball.commentary).toBe(
+        'A. Thornbury to K. Dhanraj, no run. End of innings: India 0/0 (1.0 overs). Australia need 1 to win.',
+      );
+      expect(events[11]?.ball.commentary).toBe('T. Pillai to L. Brockway, no run. Match tied.');
       const match = await matchRow('tiny');
       expect(match.cycle).toBe(2);
     });
