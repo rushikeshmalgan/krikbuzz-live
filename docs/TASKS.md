@@ -23,7 +23,7 @@ Verification: tests for signup, duplicate email (409), bad login (401), missing 
 ### T-004: Deploy
 Depends: T-003
 Acceptance: server on Render (free), web on Vercel, cron-job.org pings /api/health every 10 min, CORS allows the Vercel domain only (`CORS_ORIGIN` on Render = the Vercel URL); `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` set on Vercel.
-Verification: curl the live health URL; sign up in incognito on your phone. | Status: code done (commit `feat: T-004 deploy readiness`); dashboards and live checks pending. **Urgent: nothing scores until it works on the live link.**
+Verification: curl the live health URL; sign up in incognito on your phone. | Status: live 23 Dec (your report): server on Render, web on Vercel, smoke checks pass on the live link. Open: set `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (SESSION_NOTES, 23 Dec).
 Code: binds 0.0.0.0; CORS middleware from `CORS_ORIGIN` (no Origin header = untouched); WebSocket accepts any Origin; `TRUST_PROXY_HOPS`, `LOG_PROXY_CHAIN`, `AUTH_RATE_LIMIT_MAX` env vars; Node engines bounded to 22; lockfile regenerated with every platform's esbuild package; smoke script `npx tsx apps/server/src/scripts/smoke.ts <api-url> [--origin <web-url>] [--rate-limit <n>]`.
 
 ## M1 Tue 22: live feed and realtime (32 points, riskiest)
@@ -44,7 +44,7 @@ Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broad
 Requirements: FR-RT-03 | Files: apps/server/src/scripts/load-ws.ts (logic in src/load/load.ts)
 Acceptance: opens 50 (then 200) clients against a URL, measures delay from ball `createdAt` to receipt, prints p50/p95/max and any missed seq.
 Verification: passes (max < 1 s) on the **live** link.
-Status (23 Dec): built with T-007; passes locally against the built server (50 clients max 15 ms, 200 clients max 22 ms, no misses). Live run pending (deploy, migration 002).
+Status (23 Dec): built with T-007; passes locally against the built server (50 clients max 15 ms, 200 clients max 22 ms, no misses). Live run pending (you): the server is live and migrated, so it can run now.
 
 ### T-008b (Tuesday evening): Overnight run
 Acceptance: leave the live server running overnight.

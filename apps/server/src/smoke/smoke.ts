@@ -11,6 +11,8 @@ export interface SmokeOptions {
   origin?: string;
   // The expected AUTH_RATE_LIMIT_MAX: turns on the rate-limit and spoofing checks.
   rateLimit?: number;
+  // How long each WebSocket must stay open to pass (default WS_HOLD_MS).
+  wsHoldMs?: number;
 }
 
 export interface CheckResult {
@@ -24,6 +26,9 @@ const BASIC_AUTH_REQUESTS = 3;
 // The server's window is 60 s; finish well inside it or the count is meaningless.
 const WINDOW_BUDGET_MS = 55_000;
 const WS_TIMEOUT_MS = 15_000;
+// The server checks the match after the upgrade, so a missing match first opens, then
+// closes with 4004 a moment later: a socket must stay open this long to pass.
+const WS_HOLD_MS = 2_000;
 // A documentation-only address (RFC 5737): never a real client.
 const SPOOFED_IP = '203.0.113.250';
 
@@ -119,27 +124,49 @@ function errorCode(body: unknown): string | undefined {
   return undefined;
 }
 
-function openWebSocket(url: string, origin?: string): Promise<string> {
+interface SocketCheck {
+  ok: boolean;
+  detail: string;
+}
+
+// Passes only if the socket opens and is still open holdMs later. Settles once: events
+// after that (the close that follows our own close, an error after a refusal) are ignored.
+function checkWebSocket(url: string, holdMs: number, origin?: string): Promise<SocketCheck> {
   return new Promise((resolve) => {
     const started = Date.now();
+    let openedMs: number | undefined;
+    let settled = false;
     const ws = new WebSocket(url, origin === undefined ? {} : { origin });
-    const timer = setTimeout(() => {
+    const finish = (ok: boolean, detail: string): void => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok, detail });
+      }
+    };
+    let timer = setTimeout(() => {
+      finish(false, `no answer within ${WS_TIMEOUT_MS / 1000} s`);
       ws.terminate();
-      resolve(`no answer within ${WS_TIMEOUT_MS / 1000} s`);
     }, WS_TIMEOUT_MS);
-    ws.once('open', () => {
+
+    ws.on('open', () => {
+      openedMs = Date.now() - started;
       clearTimeout(timer);
-      ws.close();
-      resolve(`opened in ${Date.now() - started} ms`);
+      timer = setTimeout(() => {
+        finish(true, `opened in ${openedMs} ms, still open after ${holdMs / 1000} s`);
+        ws.close();
+      }, holdMs);
     });
-    ws.once('unexpected-response', (_request, response) => {
-      clearTimeout(timer);
+    ws.on('close', (code, reason) => {
+      const closed = `closed with code ${code}${reason.length > 0 ? ` (${reason.toString()})` : ''}`;
+      finish(false, openedMs === undefined ? closed : `opened in ${openedMs} ms, then ${closed}`);
+    });
+    ws.on('unexpected-response', (_request, response) => {
+      finish(false, `refused with HTTP ${response.statusCode ?? '?'}`);
       ws.terminate();
-      resolve(`refused with HTTP ${response.statusCode ?? '?'}`);
     });
-    ws.once('error', (error) => {
-      clearTimeout(timer);
-      resolve(`error: ${error.message}`);
+    ws.on('error', (error) => {
+      finish(false, `error: ${error.message}`);
     });
   });
 }
@@ -194,11 +221,15 @@ export async function runSmoke(
     `HTTP ${duplicate.status} ${duplicateCode ?? ''}`.trim(),
   );
 
+  // Both at once, so the holds overlap: less time out of the rate-limit window.
   const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/ws?matchId=demo&since=0`;
-  const plain = await openWebSocket(wsUrl);
-  check('websocket, no Origin', plain.startsWith('opened'), plain);
-  const foreign = await openWebSocket(wsUrl, 'https://unknown.example');
-  check('websocket, unknown Origin', foreign.startsWith('opened'), foreign);
+  const holdMs = options.wsHoldMs ?? WS_HOLD_MS;
+  const [plain, foreign] = await Promise.all([
+    checkWebSocket(wsUrl, holdMs),
+    checkWebSocket(wsUrl, holdMs, 'https://unknown.example'),
+  ]);
+  check('websocket, no Origin', plain.ok, plain.detail);
+  check('websocket, unknown Origin', foreign.ok, foreign.detail);
 
   if (options.origin !== undefined) {
     const preflight = await send(baseUrl, 'OPTIONS', '/api/auth/login', {

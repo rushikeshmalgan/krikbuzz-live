@@ -1,8 +1,8 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** T-007 WebSocket hub done, replay left for you (see "T-007 (23 Dec): WebSocket hub"); the T-008 load script came with it. Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, template commentary `7e36743`, and this commit.
-**Next exact action (you):** write the replay in `apps/server/src/realtime/replay.ts` (the design is in the comment above `replayMissed`). Also pending: migration 002 on Supabase (`npm run migrate` from the repo root), the T-004 dashboard steps (deploy), then the live load test.
+**Current task:** live on Render and Vercel, with migration 002 run on Supabase (your report). T-007 WebSocket hub done, replay left for you (see "T-007 (23 Dec): WebSocket hub"); the T-008 load script came with it. Pushed: T-005 `564d870`, web build dependencies `8d48cf1`, template commentary `7e36743`, T-007 `602a2cf`, and this commit (smoke fixes, AI usage log).
+**Next exact action (you):** write the replay in `apps/server/src/realtime/replay.ts` (the design is in the comment above `replayMissed`). Also pending: the live load test (50, then 200 clients), and `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
 
 ## Decisions (23 Dec, yours)
 1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
@@ -37,7 +37,7 @@
 - `npm test`: server **24 files, 296 passed, 0 skipped, 0 failed** (was 202 at `5b727ba`); the web app has no test files yet. Every database test ran on the local `krikbuzz_test`.
 - New tests: engine (wides and no-balls in an over, byes, strike rotation, wickets, bowler rotation, innings ends at 10 wickets, at 5 overs and on passing the target, cycle end, a 5,000-ball seeded invariant run), score, team sheets, views, config; simulator on the test database (API shape, stopped and unknown match, restart mid-over with no seq gap, hook inside the transaction and once per over, hook failure rolls everything back, listeners after the commit, a throwing listener, cycles, retention, two simulators at once, the loop and stop, recovery after a failed tick); routes (401, 403, 400 on 6 bad `since` values and on bad bodies, 404, bare array, live score, no paging over 70 balls, stop, start, reset, reset retention, the server's own loop with no client).
 - Built server (`dist`) against the local test database with `SIM_INTERVAL_MS=200`: balls kept arriving with no client connected; `GET /api/matches` 200; `since=abc` 400; unknown match 404; simulate without a token 401, as a fan 403; `stop` left `lastSeq` at 14; `reset` gave cycle 2 and balls 15, 16, 17 at over 1, balls 1 to 3.
-- Not verified: anything on Supabase, Render or Vercel (nothing deployed); the loop over hours (T-008b).
+- Not verified by me: anything on Supabase, Render or Vercel; the loop over hours (T-008b).
 
 ## Template commentary and fictional line-ups (23 Dec)
 **Built:**
@@ -47,9 +47,7 @@
 - `src/sim/teams.ts`: invented players for India and Australia; "V. Halbe" (invented) is in neither team, for T-015.
 - Docs: API_SPEC (Ball example, field rules, WebSocket `commentary` message), PRD FR-AI-01, DB_SCHEMA, ARCHITECTURE (rows 7 and 18), TASKS (T-005, T-014, T-015).
 
-**Run on Supabase (you):** from the repo root, `npm run migrate`. It reads `DATABASE_URL` from `.env`. Expected: `Applied 002_commentary_source.sql`; a second run prints `No pending migrations. The database is up to date.`
-- The migration is safe to run before the new code is deployed: the old code never writes the new column, and its rows (no line, no source) satisfy the new constraint.
-- Until it runs, a server running this commit fails every ball (column `commentary_source` does not exist) and `GET /balls` answers 500. So run it before, or right after, the next deploy.
+**On Supabase:** migration 002 has run (your report, 23 Dec).
 
 **Verification (real output, 23 Dec):** typecheck, lint and build exit 0; `npm test`: server **25 files, 326 passed, 0 skipped** (was 296; 30 new). New or changed tests: 24 commentary lines; invented line-ups; migration 002 applied in order, both constraints (bad source, a line without a source, a source without a line); the stored ball's line and source; the innings and match lines in the stored balls; REST returns the line and source (checked to fail without the column). Built server (`dist`) on the local test database: balls carry invented names and their line, e.g. `"commentary":"T. Wexley to N. Bhosale, no run.","commentarySource":"template"`. The migration ran only on the local test database.
 
@@ -130,9 +128,33 @@
   - 50 clients: 11 balls, 550 receipts, no misses; p50 9 ms, p95 12 ms, max 15 ms. PASS.
   - 200 clients: 11 balls, 2,200 receipts, no misses; p50 13 ms, p95 19 ms, max 22 ms. PASS.
 - Not verified:
-  - anything on the live link (nothing deployed; migration 002 not yet run on Supabase);
+  - anything on the live link (I ran nothing against it; deployed and migrated, as you report);
   - the replay (not written yet);
   - backpressure with a real slow reader over a real network (tested with fake sockets only).
+
+## Live, smoke fixes, AI usage log (23 Dec)
+**Live (your report):** server on Render, web on Vercel, your smoke checks pass on the live link, and migration 002 has run on Supabase. I ran nothing against the live link or Supabase.
+
+**Smoke WebSocket check (follow-up 4):**
+- Each socket must still be open 2 s after it opens. A close in that time fails the check and shows its code and reason, e.g. `opened in 95 ms, then closed with code 4004 (Unknown match)`, so a missing demo match now fails both WebSocket checks.
+- The two sockets (no Origin, unknown Origin) are held at the same time: the run takes 2 s longer, not 4, inside the rate-limit check's 60 s window.
+- Tests: the healthy-server runs now insert the demo match first (the checks need it) and hold 0.5 s (`wsHoldMs`). New: with no demo match, both WebSocket checks fail with 4004. It failed before the change (both checks passed).
+
+**`LOG_PROXY_CHAIN`: checked, works, no code change.**
+- The name is exactly `LOG_PROXY_CHAIN`. `1` turns it on (so do `true`, `yes`, `on`, `y`, `enabled`, any case). It is read once at startup, and a value it can't read stops the server, so a running server means the value was read.
+- Only requests to `/api/auth/...` log the line, e.g. `proxy chain: X-Forwarded-For has 2 entries; TRUST_PROXY_HOPS=1`. Health pings, `/api/matches`, WebSocket upgrades, CORS preflights and bodies that aren't valid JSON log nothing.
+- Built server with `LOG_PROXY_CHAIN=1` on the local test database: `POST /api/auth/login` and `/api/auth/signup` with `{}` (both 400) each logged `has 0 entries`, and with a 2-entry `X-Forwarded-For`, `has 2 entries`. Health, matches, a preflight, a WebSocket and malformed JSON logged nothing.
+- Likely reason no line appeared: no auth request reached a server started with the variable. Render applies an env change only with a deploy or restart.
+- Steps (you):
+  1. After setting it, redeploy or restart the Render service.
+  2. Send one auth request with no `X-Forwarded-For` of your own: `curl.exe -s -X POST https://<api-host>/api/auth/login -H "content-type: application/json" -d '{}'` (answers 400; no account needed).
+  3. Set `TRUST_PROXY_HOPS` to the count in the log line, and redeploy.
+  4. Check with the smoke script's `--rate-limit 120`: `rate limit, spoofed X-Forwarded-For` must say `still HTTP 429`.
+  5. Remove `LOG_PROXY_CHAIN`: while it is on, every auth request logs a line.
+
+**AI usage log:** `docs/AI_USAGE.md` committed as you wrote it, not edited.
+
+**Verification (real output, 23 Dec):** typecheck, lint (ESLint + Prettier) and build exit 0; `npm test`: server **32 files, 413 passed, 0 skipped** (was 412; 1 new), with no stray log output.
 
 ---
 
@@ -144,15 +166,16 @@
 | T-001 monorepo, health, ws, config | Done, pushed | `457b676` |
 | T-002 database, migrations, seed | Done, verified, pushed | `965d105` |
 | T-003 auth: signup, login, JWT, rate limit, requireAuth/requireAdmin | Done, verified, pushed | `965d105` |
-| T-004 deploy | Code done, verified locally, pushed; dashboards pending | `e05c50d` |
+| T-004 deploy | Live on Render and Vercel, smoke checks pass (your report, 23 Dec); `TRUST_PROXY_HOPS` to confirm | `e05c50d` |
 | bcrypt cost 12 to 10 | Done, verified, pushed | `5b727ba` |
 | Brief comparison pushed | Done, pushed (23 Dec) | `c1719ec` |
 | Auth limit default 120, commentary decision recorded | Done, pushed | `564d870` |
 | T-005 simulator and matches endpoints | Done, verified, pushed | `564d870` |
 | Web build dependencies for Vercel | Done, verified locally, pushed | `8d48cf1` |
-| Template commentary, invented line-ups, migration 002 | Done, verified locally, pushed; migration not yet run on Supabase | `7e36743` |
-| T-007 WebSocket hub (replay: you) | Hub done, verified locally; replay pending | `feat: T-007 WebSocket hub` |
-| T-008 load script | Built; passes locally with 50 and 200 clients; live run pending | `feat: T-007 WebSocket hub` |
+| Template commentary, invented line-ups, migration 002 | Done, verified locally, pushed; migration 002 run on Supabase (you) | `7e36743` |
+| T-007 WebSocket hub (replay: you) | Hub done, verified locally, pushed; replay pending | `602a2cf` |
+| T-008 load script | Built; passes locally with 50 and 200 clients; live run pending (you) | `602a2cf` |
+| Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally | `chore: smoke fixes and AI usage log` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -161,7 +184,7 @@
 ## Brief comparison (22 Dec)
 Source: `docs/BRIEF.local.md` (git-ignored), compared with API_SPEC, DB_SCHEMA, PRD and TASKS. Most costly first. "Fixed" means the docs now follow the brief; code follows in T-005 or the named task.
 
-1. **Nothing is deployed yet.** Brief: mandatory items count only if they work on the live link, which must work without you until 31 Jan 2027. Action: the T-004 dashboard steps today; an always-on host before the free host's limits bite (T-008c).
+1. **Nothing is deployed yet.** Brief: mandatory items count only if they work on the live link, which must work without you until 31 Jan 2027. Action: the T-004 dashboard steps today; an always-on host before the free host's limits bite (T-008c). **Done 23 Dec:** live on Render and Vercel (your report). Still open: the always-on host (T-008c).
 2. **`GET /api/matches` shape.** Ours: `{ "matches": [...] }`. Brief: "list of matches" with no wrapper (unlike `{ "balls": [...] }`). Fixed: a bare JSON array. ASSUMPTION.
 3. **Run rate missing.** Brief M2: the scoreboard shows runs, wickets, overs (legal balls only) and run rate, correct to the ball. Ours had no run rate. Fixed: `score.runRate` on every ball and in the matches list (runs × 6 / legal balls, 2 decimals, `null` before the first legal ball).
 4. **Feed paging.** Ours: at most 500 balls per response, the client pages. Brief: `{ "balls": [...] }` with every ball after `since`. Fixed: one response, no LIMIT; paging stays internal to WebSocket replay.
@@ -250,7 +273,7 @@ Every error is `{ "error": { "code", "message" } }`. Extra rules the spec doesn'
 1. ARCHITECTURE.md folder tree: add `src/rate-limit/`, `http/validate.ts`, `auth/password.ts`, `testing/env.ts`.
 2. ARCHITECTURE.md decision log: add rows for the auth decisions above and the test-guard host check.
 3. ARCHITECTURE.md: add `http/cors.ts`, `http/proxy-chain.ts`, `smoke/` to the tree and decision rows for CORS, the WebSocket Origin choice and trust-proxy hops.
-4. Smoke script: its WebSocket check passes as soon as the socket opens. Since T-007 the server checks the match after the handshake, so the check would still pass if the demo match were missing (4004 comes after `open`). It could wait a moment for a close, or for a first ball.
+4. Smoke script WebSocket check: **done 23 Dec.** It passed as soon as the socket opened, so a missing demo match (4004 comes after `open`) went unnoticed; each socket must now stay open 2 s.
 
 ## Work you implement personally (later tasks)
 - Prediction locking (T-009) and WebSocket reconnect replay (T-007).
@@ -275,5 +298,5 @@ Live settings to use: `AUTH_RATE_LIMIT_MAX=120` on Render (the brief requires no
 New hashes use cost 10 (was 12): cost 12 took about 0.4 s per login even locally, and the free Render instance has far less CPU. The dummy hash for unknown emails comes from the same `hashPassword`, so it has the same cost (a test checks this). Existing cost-12 hashes still verify, because each hash stores its own cost (unit test plus a login test with a cost-12 user). The admin already seeded in Supabase keeps its cost-12 hash: it works, its login is just slower. It is not re-hashed.
 
 ## Remaining blockers
-- Migration 002 on Supabase (`npm run migrate`, you), before or right after the next deploy.
-- Nothing is live yet (T-004 dashboards). With T-005 in, the live server will bowl as soon as it is deployed.
+- None known for the live link: deployed on Render and Vercel, smoke checks passing, migration 002 run on Supabase (your report, 23 Dec).
+- Open (you): the replay (T-007); the live load test (T-008); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count; an always-on host (T-008c).

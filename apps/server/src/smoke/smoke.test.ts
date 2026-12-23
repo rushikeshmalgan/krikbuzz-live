@@ -1,14 +1,14 @@
 // The smoke check that runs against the live deploy. Argument parsing needs nothing;
 // full runs use a local server on the local test database (TEST_DATABASE_URL), never Supabase.
 import type { Pool } from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
 import { startServer, type RunningServer } from '../server.js';
 import { TEST_ENV } from '../testing/env.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
-import { parseSmokeArgs, runSmoke, type CheckResult } from './smoke.js';
+import { parseSmokeArgs, runSmoke, type CheckResult, type SmokeOptions } from './smoke.js';
 
 describe('parseSmokeArgs', () => {
   it('takes the base URL and drops a trailing slash', () => {
@@ -61,6 +61,13 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     await runMigrations(pool);
   });
 
+  // A healthy server has the demo match: the WebSocket checks connect to it.
+  beforeEach(async () => {
+    await pool.query(
+      "INSERT INTO matches (id, team_a, team_b) VALUES ('demo', 'A', 'B') ON CONFLICT (id) DO NOTHING",
+    );
+  });
+
   afterEach(async () => {
     await server?.close();
     server = undefined;
@@ -80,10 +87,16 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     return results.filter((result) => !result.ok);
   }
 
+  // A shorter hold than the live default (2 s): a local server closes an unknown match's
+  // socket within milliseconds.
+  function smoke(options: SmokeOptions): Promise<CheckResult[]> {
+    return runSmoke({ wsHoldMs: 500, ...options });
+  }
+
   it('passes every basic check against a healthy server', async () => {
     const baseUrl = await serve();
 
-    const results = await runSmoke({ baseUrl, origin: 'http://localhost:3000' });
+    const results = await smoke({ baseUrl, origin: 'http://localhost:3000' });
 
     expect(failures(results)).toEqual([]);
     expect(results.map((result) => result.name)).toEqual([
@@ -95,12 +108,31 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
       'websocket, unknown Origin',
       'CORS preflight',
     ]);
+    expect(results.find((result) => result.name === 'websocket, no Origin')?.detail).toMatch(
+      /^opened in \d+ ms, still open after 0\.5 s/,
+    );
+  });
+
+  it('fails both WebSocket checks when the demo match is missing (the server closes with 4004)', async () => {
+    await pool.query("DELETE FROM matches WHERE id = 'demo'");
+    const baseUrl = await serve();
+
+    const results = await smoke({ baseUrl });
+
+    const failed = failures(results);
+    expect(failed.map((result) => result.name)).toEqual([
+      'websocket, no Origin',
+      'websocket, unknown Origin',
+    ]);
+    for (const result of failed) {
+      expect(result.detail).toContain('then closed with code 4004 (Unknown match)');
+    }
   });
 
   it('never prints the generated password or the token', async () => {
     const baseUrl = await serve();
 
-    const results = await runSmoke({ baseUrl });
+    const results = await smoke({ baseUrl });
 
     const output = JSON.stringify(results);
     expect(output).not.toMatch(/eyJ/); // JWTs start with eyJ
@@ -110,7 +142,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
   it('reports a CORS failure when the origin is not on the allowlist', async () => {
     const baseUrl = await serve();
 
-    const results = await runSmoke({ baseUrl, origin: 'https://not-allowed.example' });
+    const results = await smoke({ baseUrl, origin: 'https://not-allowed.example' });
 
     expect(failures(results).map((result) => result.name)).toEqual(['CORS preflight']);
   });
@@ -119,7 +151,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     // The test connects directly: no proxy in front, so the right hop count is 0.
     const baseUrl = await serve({ AUTH_RATE_LIMIT_MAX: '6', TRUST_PROXY_HOPS: '0' });
 
-    const results = await runSmoke({ baseUrl, rateLimit: 6 });
+    const results = await smoke({ baseUrl, rateLimit: 6 });
 
     expect(failures(results)).toEqual([]);
     expect(results.slice(-2).map((result) => result.name)).toEqual([
@@ -131,7 +163,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
   it('--rate-limit: fails when 429 arrives earlier than expected', async () => {
     const baseUrl = await serve({ AUTH_RATE_LIMIT_MAX: '5', TRUST_PROXY_HOPS: '0' });
 
-    const results = await runSmoke({ baseUrl, rateLimit: 8 });
+    const results = await smoke({ baseUrl, rateLimit: 8 });
 
     expect(failures(results).map((result) => result.name)).toEqual(['rate limit']);
   });
@@ -141,7 +173,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     // client's own X-Forwarded-For entry become req.ip, which is the bug to catch.
     const baseUrl = await serve({ AUTH_RATE_LIMIT_MAX: '6', TRUST_PROXY_HOPS: '1' });
 
-    const results = await runSmoke({ baseUrl, rateLimit: 6 });
+    const results = await smoke({ baseUrl, rateLimit: 6 });
 
     expect(failures(results).map((result) => result.name)).toEqual([
       'rate limit, spoofed X-Forwarded-For',
