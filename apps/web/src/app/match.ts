@@ -11,6 +11,8 @@ export type Match = {
   // During a break: when the next ball is due (ISO). Updated by match_status messages.
   resumesAt?: string | null;
   target?: number | null;
+  // Open sockets watching, at the time of GET /api/matches.
+  viewers?: number;
 };
 
 export type Ball = {

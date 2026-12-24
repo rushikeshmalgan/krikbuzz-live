@@ -13,7 +13,10 @@ class FakeSocket implements FanSocket {
   bufferedAmount = 0;
   sent: string[] = [];
   send(data: string): void {
-    this.sent.push(data);
+    // The viewer count goes out on join; these tests are about the scoring messages.
+    if (!data.startsWith('{"type":"viewers"')) {
+      this.sent.push(data);
+    }
   }
   ping(): void {}
   terminate(): void {}

@@ -5,6 +5,7 @@
 import { WebSocket } from 'ws';
 import { errorLabel } from '../log.js';
 import type { Ball } from '../matches/views.js';
+import { createViewerThrottle, VIEWERS_INTERVAL_MS } from './viewers.js';
 
 // What the hub needs from a socket. A ws WebSocket fits; the unit tests pass a fake.
 export interface FanSocket {
@@ -74,6 +75,8 @@ export type OutgoingMessage = { readonly type: string } & Readonly<Record<string
 
 export interface HubOptions {
   heartbeatMs?: number;
+  // At most one viewers message per match in this time (viewers.ts).
+  viewersIntervalMs?: number;
   maxBufferedBytes?: number;
   maxReplayBuffer?: number;
 }
@@ -106,9 +109,19 @@ export function createHub({
   heartbeatMs = HEARTBEAT_MS,
   maxBufferedBytes = MAX_BUFFERED_BYTES,
   maxReplayBuffer = MAX_REPLAY_BUFFER,
+  viewersIntervalMs = VIEWERS_INTERVAL_MS,
 }: HubOptions = {}): Hub {
   const rooms = new Map<string, Set<FanConnection>>();
   let timer: NodeJS.Timeout | undefined;
+  // The room size is the viewer count, so it can't drift or go below 0, and a second leave
+  // for the same socket changes nothing.
+  const viewers = createViewerThrottle({
+    intervalMs: viewersIntervalMs,
+    count: (matchId) => rooms.get(matchId)?.size ?? 0,
+    send: (matchId, count) => {
+      broadcast(matchId, { type: 'viewers', matchId, count });
+    },
+  });
 
   function join(connection: FanConnection): void {
     let room = rooms.get(connection.matchId);
@@ -116,7 +129,11 @@ export function createHub({
       room = new Set();
       rooms.set(connection.matchId, room);
     }
+    const before = room.size;
     room.add(connection);
+    if (room.size !== before) {
+      viewers.changed(connection.matchId);
+    }
   }
 
   function leave(connection: FanConnection): void {
@@ -124,10 +141,14 @@ export function createHub({
     if (room === undefined) {
       return;
     }
-    room.delete(connection);
+    if (!room.delete(connection)) {
+      // Already gone (a dropped fan's close event): the count was updated then.
+      return;
+    }
     if (room.size === 0) {
       rooms.delete(connection.matchId);
     }
+    viewers.changed(connection.matchId);
   }
 
   // terminate() ends the TCP connection at once. A polite close frame would wait behind
@@ -237,6 +258,7 @@ export function createHub({
     stop() {
       clearInterval(timer);
       timer = undefined;
+      viewers.stop();
     },
   };
 }

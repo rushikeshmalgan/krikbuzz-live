@@ -141,7 +141,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')('chat (TEST_DATABASE_UR
       if (!Buffer.isBuffer(data)) {
         throw new Error('expected a Buffer (ws binaryType "nodebuffer")');
       }
-      received.push(JSON.parse(data.toString('utf8')));
+      const message = JSON.parse(data.toString('utf8')) as { type?: string };
+      // The viewer count goes out on join; these tests are about chat.
+      if (message.type !== 'viewers') {
+        received.push(message);
+      }
     });
     await vi.waitFor(() => expect(server.hub.fanCount(matchId)).toBe(1));
     return received;

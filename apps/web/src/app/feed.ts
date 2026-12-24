@@ -9,6 +9,8 @@ export type FeedState = {
   chat: ChatMessage[];
   leaderboard: Leader[] | null;
   scores: ScoredOver[];
+  // Open sockets watching (the server's count); null while this page is disconnected.
+  viewers: number | null;
   banner: string;
   error: string | null;
 };
@@ -19,6 +21,7 @@ export const initialFeed: FeedState = {
   chat: [],
   leaderboard: null,
   scores: [],
+  viewers: null,
   banner: '',
   error: null,
 };
@@ -39,7 +42,8 @@ type Frame =
   | ({ type: 'chat' } & ChatMessage)
   | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
   | { type: 'leaderboard'; leaderboard: Leader[] }
-  | { type: 'match_status'; status: Match['status']; resumesAt: string | null };
+  | { type: 'match_status'; status: Match['status']; resumesAt: string | null }
+  | { type: 'viewers'; matchId: string; count: number };
 
 async function initialDeliveries(signal: AbortSignal) {
   const { balls } = await api<{ balls: Ball[] }>('/api/matches/demo/balls?since=0', {
@@ -125,6 +129,12 @@ export function subscribe(onChange: (state: FeedState) => void) {
         update({ leaderboard: frame.leaderboard });
         return;
       }
+      if (frame?.type === 'viewers') {
+        if (frame.matchId !== 'demo' || !Number.isSafeInteger(frame.count) || frame.count < 0)
+          return;
+        update({ viewers: frame.count });
+        return;
+      }
       if (frame?.type === 'match_status') {
         // A break starts (after its ball) or ends (just before the next ball).
         if (!state.match || !matchStatuses.includes(frame.status)) return;
@@ -154,6 +164,8 @@ export function subscribe(onChange: (state: FeedState) => void) {
       if (ws !== socket) return;
       socket = undefined;
       clearTimeout(bannerTimer);
+      // This page is no longer one of the viewers; the next connection gets a fresh count.
+      if (state.viewers !== null) update({ viewers: null });
       // The server rejects the query or match after the WebSocket handshake.
       // Repeating the same request automatically cannot fix either one.
       if (code === 4000 || code === 4004) {
@@ -195,7 +207,11 @@ export function subscribe(onChange: (state: FeedState) => void) {
       if (lifetime.signal.aborted) return;
       const match = matches.find((item) => item.id === 'demo');
       if (!match) throw new Error('Match unavailable');
-      update({ match, balls: appendBalls([], balls) });
+      update({
+        match,
+        balls: appendBalls([], balls),
+        viewers: Number.isSafeInteger(match.viewers) ? (match.viewers ?? null) : null,
+      });
       connect();
     } catch {
       if (!lifetime.signal.aborted) update({ error: 'Couldn’t load the match.' });

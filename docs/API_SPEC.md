@@ -58,6 +58,7 @@ Success: 200, a JSON **array** of matches. The brief says "list of matches" with
 - `target`: in innings 2, the runs needed to win (first-innings total + 1); in innings 1, `null`.
 - `score.runRate`: see the Ball object rules below.
 - `status` and `resumesAt` (24 Dec): during a break, `"upcoming"` (the new cycle hasn't started; `cycle` is already the new one, at 0/0) or `"innings_break"` (`innings` 2 at 0/0, `target` set), and `resumesAt` is when the next ball is due: the last ball's `createdAt` plus the break (ISO 8601 UTC). Otherwise `"live"` or `"stopped"`, and `resumesAt` is `null`. A stopped match shows `"stopped"`, break or not.
+- `viewers` (24 Dec, ours, additive): the open WebSocket connections watching the match in this server process right now. It counts sockets, not people: two tabs are two viewers. Also in the simulate response.
 
 ### GET /api/matches/:id/balls?since=<seq>  **[contract]**  (FR-FEED-01, brief M2)
 Auth: none
@@ -107,6 +108,7 @@ Server → client messages:
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
 - `{ "type": "leaderboard", "leaderboard": [ ... ] }` (ours, T-010): sent after each `over_scored`, with the same entries as `GET /api/matches/:id/leaderboard`. It needs one more query, so it follows a moment later; if that query fails, it is not sent and fans keep the previous leaderboard.
 - `{ "type": "match_status", "status": "upcoming" | "innings_break" | "live", "resumesAt": "2026-12-24T14:00:20.000Z" | null }` (ours, 24 Dec): a break starts, sent after the ball that ends innings 1 or the match (after its `over_scored`); and play resumes (`"live"`, `null`), sent just before the first ball after the break. The status and `resumesAt` are those of `GET /api/matches`. Not sent on connect: a fan who joins during a break reads it from `GET /api/matches`, and one who reconnects during a break gets only the balls it missed.
+- `{ "type": "viewers", "matchId": "demo", "count": 52 }` (ours, 24 Dec): the live viewer count, to every fan of the match when someone joins or leaves (the heartbeat dropping a silent fan counts as leaving). At most one per 2 s per match: the first change goes out at once, later ones in the next 2 s become one message at the end with the count at that moment, so the last message always matches the real count. Not sent to other matches.
 
 Replay on connect (missed balls since `since`, then live):
 1. Subscribe the socket to the match room in buffering mode **before** reading the backlog; live events that arrive meanwhile are buffered.

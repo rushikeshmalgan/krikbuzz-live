@@ -15,6 +15,10 @@ class FakeSocket implements FanSocket {
   bufferedAmount = 0;
   sent: string[] = [];
   send(data: string): void {
+    // Viewer counts (sent on every join) are not part of the replay.
+    if (data.includes('"type":"viewers"')) {
+      return;
+    }
     this.sent.push(data);
   }
   ping(): void {}

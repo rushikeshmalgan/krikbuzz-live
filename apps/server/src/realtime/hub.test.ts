@@ -13,10 +13,18 @@ class FakeSocket implements FanSocket {
   readyState = OPEN;
   bufferedAmount = 0;
   sent: string[] = [];
+  // Viewer counts go to every fan on each join and leave; kept apart so the other tests can
+  // compare exact frames.
+  viewers: number[] = [];
   pings = 0;
   terminated = false;
 
   send(data: string): void {
+    // Some tests send plain strings, so only a viewers frame is parsed.
+    if (data.startsWith('{"type":"viewers"')) {
+      this.viewers.push((JSON.parse(data) as { count: number }).count);
+      return;
+    }
     this.sent.push(data);
   }
 
@@ -457,6 +465,57 @@ describe('heartbeat', () => {
     vi.advanceTimersByTime(1000);
 
     expect(a.socket.pings).toBe(1);
+    hub.stop();
+  });
+});
+
+describe('viewers (the live count, throttled in viewers.ts)', () => {
+  it('sends the count to the match on a join and a leave, once per change, never below 0', () => {
+    vi.useFakeTimers();
+    const hub = createHub({ viewersIntervalMs: 2000 });
+    const first = fan();
+    const second = fan();
+    const elsewhere = fan('other');
+    hub.join(first.connection);
+    expect(first.socket.viewers).toEqual([1]);
+    hub.join(second.connection);
+    hub.join(elsewhere.connection);
+    vi.advanceTimersByTime(2000);
+    expect(first.socket.viewers).toEqual([1, 2]);
+    expect(elsewhere.socket.viewers).toEqual([1]);
+
+    hub.leave(second.connection);
+    hub.leave(second.connection);
+    hub.leave(first.connection);
+    vi.advanceTimersByTime(4000);
+    expect(hub.fanCount('demo')).toBe(0);
+    // The leaving fans get nothing more; a fan that stayed would have seen 1, then 0.
+    expect(second.socket.viewers).toEqual([2]);
+    expect(elsewhere.socket.viewers).toEqual([1]);
+    hub.stop();
+  });
+
+  it('updates the count when the heartbeat drops a fan that stopped answering', () => {
+    vi.useFakeTimers();
+    const hub = createHub({ viewersIntervalMs: 2000 });
+    const stays = fan();
+    const silent = fan();
+    hub.join(stays.connection);
+    hub.join(silent.connection);
+    vi.advanceTimersByTime(2000);
+    expect(stays.socket.viewers).toEqual([1, 2]);
+
+    stays.connection.alive = true;
+    silent.connection.alive = false;
+    hub.heartbeat();
+    expect(silent.socket.terminated).toBe(true);
+    vi.advanceTimersByTime(4000);
+    expect(stays.socket.viewers).toEqual([1, 2, 1]);
+    // The close event that follows a drop calls leave again, here after the window has ended:
+    // nothing changed, so nothing is sent.
+    hub.leave(silent.connection);
+    vi.advanceTimersByTime(4000);
+    expect(stays.socket.viewers).toEqual([1, 2, 1]);
     hub.stop();
   });
 });

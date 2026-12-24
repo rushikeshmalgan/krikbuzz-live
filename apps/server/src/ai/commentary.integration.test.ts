@@ -90,7 +90,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         readyState: WebSocket.OPEN,
         bufferedAmount: 0,
         send: (data) => {
-          frames.push(JSON.parse(data) as Frame);
+          const frame = JSON.parse(data) as Frame;
+          // The viewer count goes out on join; these tests are about the commentary.
+          if ((frame as { type?: string }).type !== 'viewers') {
+            frames.push(frame);
+          }
         },
         ping: () => undefined,
         terminate: () => undefined,

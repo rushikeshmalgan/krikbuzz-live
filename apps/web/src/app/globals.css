@@ -271,6 +271,16 @@ header h1 svg {
   font-weight: var(--weight-live);
 }
 
+/* The live viewer count: tabular digits and a minimum width, so a new count never shifts the
+   header. */
+.watching {
+  min-width: 10ch;
+  color: var(--secondary);
+  font-size: var(--size-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .pill::before {
   content: '';
   width: var(--live-dot);

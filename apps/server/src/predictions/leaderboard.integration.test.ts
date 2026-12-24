@@ -200,7 +200,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')('leaderboard (TEST_DATA
       ws.on('message', (data) => {
         if (!Buffer.isBuffer(data))
           throw new Error('expected a Buffer (ws binaryType "nodebuffer")');
-        messages.push(JSON.parse(data.toString('utf8')) as Message);
+        const message = JSON.parse(data.toString('utf8')) as Message;
+        // Viewer counts arrive on every join; this test is about the scoring messages.
+        if (message.type !== 'viewers') {
+          messages.push(message);
+        }
       });
       await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
 

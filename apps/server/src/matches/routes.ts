@@ -7,6 +7,7 @@ import { AppError } from '../http/errors.js';
 import { parseBody } from '../http/validate.js';
 import type { Breaks } from '../sim/breaks.js';
 import { applySimulateAction, ballsSince, listMatches } from './queries.js';
+import type { MatchSummary } from './views.js';
 import { ballsQuerySchema, simulateBodySchema } from './schemas.js';
 
 const matchNotFound = (): AppError => new AppError(404, 'NOT_FOUND', 'Match not found');
@@ -15,17 +16,22 @@ export function createMatchesRouter({
   pool,
   jwtSecret,
   breaks,
+  viewers,
 }: {
   pool: Pool;
   jwtSecret: string;
   // PRE_MATCH_MS and INNINGS_BREAK_MS: a match in a break shows it, with resumesAt.
   breaks: Breaks;
+  // Open sockets watching a match in this process (hub.fanCount): the live viewer count.
+  viewers: (matchId: string) => number;
 }): Router {
   const router = Router();
+  const withViewers = (match: MatchSummary) => ({ ...match, viewers: viewers(match.id) });
 
   // A bare array (brief: "list of matches", with no wrapper object).
   router.get('/', async (_req, res) => {
-    res.status(200).json(await listMatches(pool, breaks));
+    const matches = await listMatches(pool, breaks);
+    res.status(200).json(matches.map(withViewers));
   });
 
   router.get('/:id/balls', async (req, res) => {
@@ -50,7 +56,7 @@ export function createMatchesRouter({
       if (match === null) {
         throw matchNotFound();
       }
-      res.status(200).json({ match });
+      res.status(200).json({ match: withViewers(match) });
     },
   );
 

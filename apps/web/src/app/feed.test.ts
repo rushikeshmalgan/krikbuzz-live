@@ -56,6 +56,7 @@ async function start() {
         teamB: 'Australia',
         status: 'live',
         lastSeq: 1,
+        viewers: 4,
       };
       return Response.json([match]);
     }
@@ -171,6 +172,27 @@ it('applies match_status to the match: a break with resumesAt, then live again',
   stop();
 });
 
+it('shows the server viewer count, hides it after a drop, and ignores old sockets and bad values', async () => {
+  const { state, stop } = await start();
+  const first = sockets[0]!;
+  // From GET /api/matches until the first viewers message.
+  expect(state().viewers).toBe(4);
+  first.emit({ type: 'viewers', matchId: 'demo', count: 52 });
+  expect(state().viewers).toBe(52);
+  first.emit({ type: 'viewers', matchId: 'other', count: 7 });
+  first.emit({ type: 'viewers', matchId: 'demo', count: -1 });
+  first.emit({ type: 'viewers', matchId: 'demo', count: 1.5 });
+  expect(state().viewers).toBe(52);
+
+  first.onclose!({ code: 1006 });
+  expect(state().viewers).toBeNull();
+  await vi.advanceTimersByTimeAsync(1000);
+  first.emit({ type: 'viewers', matchId: 'demo', count: 9 });
+  expect(state().viewers).toBeNull();
+  sockets[1]!.emit({ type: 'viewers', matchId: 'demo', count: 51 });
+  expect(state().viewers).toBe(51);
+  stop();
+});
 it('attaches over results to the closing ball cycle', async () => {
   const { state, stop } = await start();
   const socket = sockets[0]!;

@@ -259,6 +259,12 @@ export default function HomePage() {
                 {stopped ? 'Paused' : 'Live'}
               </span>
             )}
+            {match && !error && banner !== reconnecting && feed.viewers !== null && (
+              // aria-live off: a count that changes every few seconds is not worth announcing.
+              <span className="watching" aria-live="off">
+                {feed.viewers} watching
+              </span>
+            )}
             <ThemeToggle />
             {accountButton}
           </div>

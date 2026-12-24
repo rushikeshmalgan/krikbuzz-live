@@ -17,6 +17,8 @@ const testUrl = process.env.TEST_DATABASE_URL;
 interface Fan {
   ws: WebSocket;
   messages: { text: string; isBinary: boolean }[];
+  // The viewer counts this fan received, kept apart from the other messages.
+  viewers: number[];
   closed: Promise<{ code: number; reason: string }>;
 }
 
@@ -82,14 +84,21 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`, options);
       sockets.push(ws);
       const messages: Fan['messages'] = [];
+      const viewers: number[] = [];
       ws.on('message', (data, isBinary) => {
-        messages.push({ text: toText(data), isBinary });
+        const text = toText(data);
+        const frame = JSON.parse(text) as { type: string; count?: number };
+        if (frame.type === 'viewers') {
+          viewers.push(frame.count ?? -1);
+          return;
+        }
+        messages.push({ text, isBinary });
       });
       ws.on('error', () => undefined);
       const closed = new Promise<{ code: number; reason: string }>((resolve) => {
         ws.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
       });
-      return { ws, messages, closed };
+      return { ws, messages, viewers, closed };
     }
 
     it('sends each ball once to every fan of the match, exactly as the REST feed has it', async () => {
@@ -206,6 +215,37 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       await first.closed;
 
       await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
+    });
+
+    it('viewers: a burst of 50 fans ends on 50 for everyone, falls as they leave, and GET /api/matches agrees', async () => {
+      const { server } = await serve();
+      const viewersInList = async (): Promise<number | undefined> => {
+        const response = await fetch(`http://127.0.0.1:${server.port}/api/matches`);
+        const list = (await response.json()) as { id: string; viewers: number }[];
+        return list.find((match) => match.id === 'demo')?.viewers;
+      };
+      const fans = Array.from({ length: 50 }, () => fan(server.port, 'matchId=demo&since=0'));
+      const outsider = fan(server.port, 'matchId=other');
+      // Leading message at once, then at most one per 2 s: the last one each fan has is 50.
+      await vi.waitFor(
+        () => {
+          for (const each of fans) {
+            expect(each.viewers.at(-1)).toBe(50);
+          }
+        },
+        { timeout: 6000, interval: 100 },
+      );
+      expect(Math.max(...fans.map((each) => each.viewers.length))).toBeLessThanOrEqual(3);
+      expect(outsider.viewers.at(-1)).toBe(1);
+      expect(await viewersInList()).toBe(50);
+
+      // 49 leave (one of them twice: terminate, then its close event).
+      for (const each of fans.slice(1)) {
+        each.ws.terminate();
+      }
+      await vi.waitFor(() => expect(fans[0]?.viewers.at(-1)).toBe(1), { timeout: 6000 });
+      expect(await viewersInList()).toBe(1);
+      expect(outsider.viewers.at(-1)).toBe(1);
     });
 
     it('closes with 4000 for bad parameters and 4004 for an unknown match', async () => {

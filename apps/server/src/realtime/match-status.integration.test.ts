@@ -93,7 +93,9 @@ describe.skipIf(testUrl === undefined || testUrl === '')('match_status (TEST_DAT
     );
 
     const lastSeq = last.ball.seq;
-    const types = messages.filter((m) => m.type !== 'leaderboard').map((m) => m.type);
+    const types = messages
+      .filter((m) => m.type !== 'leaderboard' && m.type !== 'viewers')
+      .map((m) => m.type);
     const endsAt = messages.findIndex((m) => m.type === 'ball' && m.seq === lastSeq);
     expect(types.slice(-4)).toEqual(['over_scored', 'match_status', 'match_status', 'ball']);
     expect(messages.slice(endsAt + 1).filter((m) => m.type === 'match_status')).toEqual([

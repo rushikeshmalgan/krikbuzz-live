@@ -66,7 +66,12 @@ export function createApp({
   );
   app.use(
     '/api/matches',
-    createMatchesRouter({ pool, jwtSecret: config.jwtSecret, breaks: config.simulator }),
+    createMatchesRouter({
+      pool,
+      jwtSecret: config.jwtSecret,
+      breaks: config.simulator,
+      viewers: (matchId) => hub.fanCount(matchId),
+    }),
   );
   app.use('/api/matches', createPredictionsRouter({ pool, jwtSecret: config.jwtSecret }));
   app.use('/api/matches', createChatRouter({ pool, jwtSecret: config.jwtSecret, hub, moderator }));

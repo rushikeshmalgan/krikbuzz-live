@@ -103,6 +103,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
               score: { runs: 0, wickets: 0, overs: '0.0', runRate: null },
               target: null,
               lastSeq: 0,
+              viewers: 0,
             },
           ],
         });
