@@ -4,12 +4,14 @@
 
 - The Next.js page at `/` follows match `demo` in a centred, mobile-first layout capped at 480px.
 - Live shows the score, chase, current over and newest-first commentary.
-- Predict and Chat are placeholders with a sticky scorebar. All three hash tabs share one subscription.
-- The page handles loading, an empty feed, initial failure with Retry and socket recovery.
+- Fans can sign up, sign in and sign out. Guests can still follow the match, rankings and chat.
+- Predict offers the next unstarted over, personal results and a live leaderboard. Chat shows the latest 50 messages.
+- All three tabs share one socket. Predict and Chat keep the scorebar visible.
 
 ## 2. Change log
 
-- 2026-12-23 · `HEAD` · Verified the local server contract, corrected legal extras and finished overs, stopped permanent reconnect loops, added full jitter and centralised the theme for the next redesign.
+- 2026-12-24 · `HEAD` · Added accounts, moderated chat, predictions and live rankings so fans can participate without losing the score.
+- 2026-12-23 · `9d2bede` · Verified the local server contract, corrected legal extras and finished overs, stopped permanent reconnect loops, added full jitter and centralised the theme for the next redesign.
 - 2026-12-23 · `b71a1fb` · Added this handover so the merge agent can check the web changes and replay dependencies.
 - 2026-12-23 · `0119938` · Built the Live screen, placeholder tabs, feed and tests so fans can follow the demo across disconnects.
 
@@ -21,10 +23,22 @@ A commit cannot store its own literal hash. Before the next edit, replace `HEAD`
 
 Paths relative to `apps/web/`.
 
-- `src/app/page.tsx` — Tabs, score, over strip, commentary, connection status and Retry.
-- `src/app/feed.ts` — REST requests, socket lifetime, gap recovery and timers.
+- `src/app/page.tsx` — Tabs, Live display, Retry and shared account, feed, chat cooldown and pick history.
+- `src/app/api.ts` — JSON requests, Bearer header, timeout, 401 notification and structured errors.
+- `src/app/account.ts` — Restore, save and clear the session and open the sheet on 401.
+- `src/app/auth-sheet.tsx` — Modal signup and login forms, validation, focus and cancellation.
+- `src/app/use-snapshot.ts` — Load public chat or rankings, cancel stale requests and retry failed reads.
+- `src/app/chat.tsx` — Message log, composer, counter, moderation errors and sender cooldown.
+- `src/app/chat-messages.ts` — Merge by ID, sort, cap history and count Unicode code points.
+- `src/app/predict.tsx` — Bucket selection, POST, conflicts, results and ranked table.
+- `src/app/predictions.ts` — Next open over, buckets and points.
+- `src/app/pick-history.ts` — Store accepted picks per fan and attach results within the same cycle.
+- `src/app/feed.ts` — Match requests, four socket message types, gap recovery and timers.
 - `src/app/match.ts` — Types, sequence filtering, cycle changes, chase maths and delivery labels.
-- `src/app/feed.test.ts` — Mocked HTTP, sockets, random draws and timers for recovery, close codes, jitter and cleanup.
+- `src/app/api.test.ts` — Public GET, authenticated POST, 401 and Retry-After tests.
+- `src/app/chat-messages.test.ts` — History merging, echoed sends, retention and Unicode tests.
+- `src/app/predictions.test.ts` — Over boundaries, opening extras, points and result retention tests.
+- `src/app/feed.test.ts` — Mocked socket events, cycle binding, recovery, close codes, jitter and cleanup.
 - `src/app/match.test.ts` — Chase, extras, over slots, duplicates and cycle tests.
 - `src/app/layout.tsx` — Metadata, local fonts and global stylesheet import.
 - `src/app/globals.css` — Edit the first `:root` block for colours, typography, spacing, sizes, radii and illustration colours.
@@ -39,27 +53,37 @@ Paths relative to `apps/web/`.
 
 ## 4. Data flow
 
-**Startup.** Fetch both REST endpoints in parallel without caching, then open the socket.
-Each REST request has a 15-second timeout. Retry starts a fresh subscription.
+Server references use `apps/server/src/` and `docs/API_SPEC.md` at `ab73fdb` on `origin/main`. The server on this branch predates chat. Use the chat-capable server when verifying the merge.
 
-- `GET /api/matches` returns an array. Select `id === 'demo'`. Read `teamA`, `teamB`, `status` and `lastSeq`. The summary's `lastSeq` only helps decide whether to show Paused.
+**Startup** — Fetch both endpoints in parallel without caching, then open the socket. Each REST request times out after 15 seconds. Match Retry starts a fresh subscription.
+
+- `GET /api/matches` returns an array. Select `id === 'demo'`. Read `teamA`, `teamB`, `status`, `cycle` and `lastSeq`. Use `lastSeq` for Paused and to withhold picks while the initial history trails the summary.
 - `GET /api/matches/demo/balls?since=0` returns `{ balls: Ball[] }` in ascending sequence order. The UI reads every Ball field below except `matchId`, `commentarySource` and `createdAt`. It uses `bowler` and `batter` when `commentary` is null.
-- `/ws?matchId=demo&since=<lastSeq>` sends JSON text. Only `type: "ball"` with a safe integer `seq` is consumed. The client ignores `sentAt` and all other frame types.
+- `/ws?matchId=demo&since=<lastSeq>` sends JSON text. Only balls with safe integer `seq` advance the cursor. Ignore `sentAt` and unknown frame types.
 
-**Verified server frames.** Server paths below are relative to `apps/server/src/` on `web-ui`. See `matches/views.ts`, `realtime/hub.ts` and `predictions/{live,leaderboard}.ts`. The ball fields are flat. Neither chat nor standalone commentary updates are emitted in this revision.
+**Socket frames** — See `matches/views.ts`, `realtime/hub.ts`, `chat/routes.ts` and `predictions/{live,leaderboard}.ts`.
 
 ```text
 Ball = { seq, matchId, cycle, innings, over, ballInOver, legal, runs, extras, extraType,
          wicket, batter, bowler, score: { runs, wickets, overs, runRate },
          commentary, commentarySource, createdAt }
 { type: "ball", ...Ball, sentAt }
+{ type: "chat", id, user: { id, name }, text, createdAt }
 { type: "over_scored", innings, over, runs, bucket }
 { type: "leaderboard", leaderboard: [{ rank, userId, name, points, predictions, exact, close }] }
 ```
 
-`createdAt` and `sentAt` are ISO timestamps. A scored over produces `over_scored` after the ball, then an asynchronous leaderboard on query success. Buckets are `0-5`, `6-10` and `11+`.
+**Auth** — `POST /api/auth/signup` takes `{ email, password, name }` and returns 201. `POST /api/auth/login` takes `{ email, password }` and returns 200. Save `{ token, user: { id, email, name, role } }` under `krikbuzz.session` in localStorage. Use `token` for `Authorization: Bearer` on chat and prediction writes, `id` for ownership and `name` for the account button. Blocked storage falls back to memory. Sign-out clears the session. Any HTTP 401 clears it and opens the sheet. Errors use `error.code` and `error.message`.
 
-**Verified scoring.** `db/seed.ts` seeds five overs per innings. `sim/simulator.ts` and `sim/engine.ts` put India (`teamA`) first and Australia (`teamB`) second. The latest ball supplies the batting innings and score. The summary describes the next delivery. A new `cycle` clears history.
+**Chat** — On open, `GET /api/matches/demo/chat?limit=50` returns `{ messages }`. `POST /api/matches/demo/chat` takes `{ text }` and returns 201 `{ message }`. Both use the socket shape without `type`. Count 1–280 trimmed Unicode code points and reject NUL. Merge by numeric `id` because the broadcast precedes the POST response. Sort by ISO `createdAt` then ID and keep 50. Show “Message blocked” for 422 `MESSAGE_BLOCKED`. On 429, disable Send for `Retry-After` seconds, falling back to the server's 10-second window. The server counts five valid attempts per fan per window, including blocked messages.
+
+**Predictions** — `POST /api/matches/demo/predictions` takes `{ innings, over, bucket }`. Use one-based overs and `0-5`, `6-10` or `11+`. The first delivery locks an over, including a wide or no-ball. Offer the next unstarted over, crossing innings and cycle boundaries. Pause picks while reconnecting. Handle 409 `OVER_LOCKED` and `ALREADY_PREDICTED` separately.
+
+The response wraps `{ id, innings, over, bucket, points: null }` in `prediction`. Store the requested cycle locally. `over_scored` follows the closing ball even for a partial over. Take the cycle from that ball, including while buffered. Match by cycle, innings and over. Show `runs` including extras. Compare buckets for 10 exact, 3 adjacent or 0 points.
+
+**Leaderboard** — Predict loads `GET /api/matches/demo/leaderboard`. The response is the socket shape without `type`. A newer live table takes precedence over the pending GET. Show `rank`, `name`, `predictions` and `points`. Highlight `userId` matching the session. `exact` and `close` are unused. Rankings cover the top 50 across cycles.
+
+**Verified scoring** — `db/seed.ts` seeds five overs per innings. `sim/simulator.ts` and `sim/engine.ts` put India (`teamA`) first and Australia (`teamB`) second. The latest ball supplies the batting innings and score. The summary describes the next delivery. A new `cycle` clears ball history.
 
 | `extraType` | `runs` | `extras` | `legal` | Strip |
 | --- | --- | --- | --- | --- |
@@ -88,16 +112,21 @@ The client sends no data frames. The `ws` library can also reject malformed text
 1. Keep the highest accepted ball `seq` in memory, initially 0. Ignore `seq <= lastSeq`. Reload starts from 0.
 2. A permanent rejection clears the banner. Retry starts over from REST.
 3. For other closes, show `Reconnecting…` and reopen with `since=<lastSeq>`. Full jitter picks a fresh integer delay in milliseconds from zero through the current limit. Limits are 1, 2, 4, 8, then 10 seconds for every later failure.
-4. On every open or live sequence jump, buffer frames and fetch `/api/matches/demo/balls?since=<lastSeq>`. If the first newer buffered ball still skips a number, repeat the read once. Apply REST first, then buffered balls, deduplicating both.
+4. On every open or live sequence jump, buffer balls and fetch `/api/matches/demo/balls?since=<lastSeq>`. If the first newer buffered ball still skips a number, repeat the read once. Apply REST first, then buffered balls, deduplicating both.
 5. A failed refill closes the socket. Success resets the limit to one second. After reconnect, show `Back live · N missed balls recovered` for 3 seconds, using singular for one. N counts rows above the previous cursor in the final REST response. Buffered-only frames and expired history are excluded.
+6. A successful reconnect refreshes the active tab's chat history or leaderboard via GET. Inactive tabs load on next open.
 
 ## 5. Contract assumptions
 
 The UI assumes the running demo still uses the seeded innings length. The server reads `overs_per_innings` from the database but does not expose it in the match summary. A custom length would require a client change.
 
+Prediction requests and responses omit `cycle`. The client assumes the targeted cycle is still current at insert time. An unseen admin reset or rollover during a delayed request can invalidate that mapping.
+
 ## 6. Temporary workarounds
 
 `realtime/replay.ts` is still a no-op here. `sim/simulator.ts` increments the sequence atomically and `server.ts` broadcasts after commit, so REST can fill a live gap. Keep the refill until ordered replay covers the join window and the UI has a way to count recovered balls.
+
+There is no personal predictions GET. Keep the last ten accepted picks per fan in `krikbuzz.picks.demo.<userId>` on this browser, or in memory if storage fails. Retain 20 recent over events in memory to match late POST responses. Replace the local history when the server exposes picks and results.
 
 ## 7. Dependencies and config
 
@@ -117,9 +146,9 @@ npm run lint -w @krikbuzz/web
 npm run build -w @krikbuzz/web
 ```
 
-Expect 16 tests across two files, no type or lint errors, and a successful production build with `/` prerendered.
+Expect 34 tests across five files, clean type and lint checks, and a successful production build with `/` prerendered.
 
-For a local backend, the README here is a placeholder. Use a fresh local PostgreSQL database, generated development credentials and a local web origin allowed by CORS. See `apps/server/src/config.ts` for required server variables. With your own ignored server environment configured, run these scripts from the root.
+For the backend, use a checkout containing the chat routes at `ab73fdb` or the merged tree. Use a fresh local PostgreSQL database, generated development credentials and a local web origin allowed by CORS. See `apps/server/src/config.ts` for required variables. With a private ignored server environment configured, run these scripts from that root.
 
 ```sh
 npm run migrate
@@ -129,12 +158,21 @@ npm run dev:server
 
 With a running backend, run `npm run dev -w @krikbuzz/web`. At 390px, switch between `#live`, `#predict` and `#chat`. The score should keep updating over one socket. Interrupt the connection while deliveries continue, then restore it. Check both banners, the reconnect cursor and one row per retained sequence in the current cycle.
 
-**Local results (23 December 2026)**
+Sign up, send a chat message and verify a second browser sees it once. Choose a bucket, submit it and watch for the result when the over closes. Compare points with the highlighted ranking on a fresh database. Sign out and confirm that chat history and Live stay readable.
+
+**Local results (24 December 2026)**
+
+- Ran the production app against unmodified server `ab73fdb` with disposable PostgreSQL and Chromium at 390px and 1280px. Verified guest access, keyboard controls, signup, login, sign-out, reload, denied storage and 401 recovery.
+- Verified socket delivery and deduplication, Unicode length, real 422 and 429 responses, countdown expiry, both 409 responses, saved picks, live scoring and ranking updates.
+- Interrupted chat and ranking reads recovered with Retry. After a socket close and offline interval, Chat picked up the missed message exactly once.
+
+**Earlier local results (23 December 2026)**
 
 - Verified locally with Chromium, a production web build, actual server processes, a disposable PostgreSQL cluster and an accelerated simulator. The checks covered all three frame shapes, both innings, cycle rollover, live scores and commentary, tab sharing and theme overrides.
 - Invalid parameters and an unknown match produced 4000 and 4004 with manual Retry. An unavailable database and a terminated socket produced 1011 and 1006 with automatic recovery. No deployed service was tested.
 
 ## 9. Known gaps and next steps
 
-- Predict and Chat have no actions. Live ignores later commentary replacements.
+- Picks do not sync across devices. The server does not replay `over_scored`. A missed or void over can show “No result” once play advances. The leaderboard still comes from the server.
+- Live ignores later commentary replacements.
 - Match status is fetched once, so a later stop can go unnoticed.

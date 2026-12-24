@@ -14,7 +14,11 @@ class FakeSocket {
   }
 
   sendFrame(seq: number, type = 'ball') {
-    this.onmessage!({ data: JSON.stringify({ type, ...ball(seq) }) });
+    this.emit({ type, ...ball(seq) });
+  }
+
+  emit(frame: object) {
+    this.onmessage!({ data: JSON.stringify(frame) });
   }
 }
 
@@ -49,6 +53,7 @@ async function start() {
     if (pathname === '/api/matches') {
       const match: Match = {
         id: 'demo',
+        cycle: 1,
         teamA: 'India',
         teamB: 'Australia',
         status: 'live',
@@ -108,12 +113,59 @@ it('recovers missing balls once, even when the socket replays the same deliverie
   );
   expect(state().balls.map((b) => b.seq)).toEqual([1, 2, 3, 4]);
   expect(state().banner).toBe('Back live · 2 missed balls recovered');
+  expect(state().connection).toBe(1);
   await vi.advanceTimersByTimeAsync(2999);
   expect(state().banner).toBeTruthy();
   await vi.advanceTimersByTimeAsync(1);
   expect(state().banner).toBe('');
   stop();
   expect(second.close).toHaveBeenCalled();
+});
+
+it('handles live chat and rankings without moving the ball cursor', async () => {
+  const { state, stop } = await start();
+  const socket = sockets[0]!;
+  socket.onopen!();
+  const chat = {
+    type: 'chat',
+    id: 7,
+    user: { id: 'fan', name: 'Fan' },
+    createdAt: new Date(0).toISOString(),
+    text: 'Great shot',
+  };
+  const row = {
+    rank: 1,
+    userId: 'fan',
+    name: 'Fan',
+    points: 3,
+    predictions: 1,
+    exact: 0,
+    close: 1,
+  };
+  socket.emit(chat);
+  socket.emit({ type: 'leaderboard', leaderboard: [row] });
+  socket.emit(chat);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state().chat).toEqual([chat]);
+  expect(state().leaderboard).toEqual([row]);
+  expect(state().balls).toEqual([ball(1)]);
+  socket.emit({ type: 'leaderboard', leaderboard: [] });
+  expect(state().leaderboard).toEqual([]);
+  stop();
+});
+
+it('attaches over results to the closing ball cycle during REST catch-up', async () => {
+  const { state, stop } = await start();
+  const socket = sockets[0]!;
+  socket.onopen!();
+  const score = { type: 'over_scored', innings: 1, over: 1, runs: 8, bucket: '6-10' };
+  socket.emit({ type: 'ball', ...ball(2), cycle: 2, ballInOver: 6 });
+  socket.emit(score);
+  socket.emit({ ...score, over: 2 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state().scores).toEqual([{ ...score, cycle: 2 }]);
+  expect(state().balls.at(-1)?.cycle).toBe(2);
+  stop();
 });
 
 it('repairs a gap between the REST snapshot and joining the match room', async () => {

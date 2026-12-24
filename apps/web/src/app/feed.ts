@@ -1,28 +1,41 @@
+import { api, type Leader } from './api';
+import { mergeMessages, type ChatMessage } from './chat-messages';
 import { appendBalls, type Ball, type Match } from './match';
+import { buckets, type ScoredOver } from './predictions';
 
 export type FeedState = {
   match: Match | null;
   balls: Ball[];
+  chat: ChatMessage[];
+  leaderboard: Leader[] | null;
+  scores: ScoredOver[];
+  connection: number;
   banner: string;
   error: string | null;
 };
 
-export const initialFeed: FeedState = { match: null, balls: [], banner: '', error: null };
+export const initialFeed: FeedState = {
+  match: null,
+  balls: [],
+  chat: [],
+  leaderboard: null,
+  scores: [],
+  connection: 0,
+  banner: '',
+  error: null,
+};
 export const reconnecting = 'Reconnecting…';
 
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
-  const base = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
-  if (!base) throw new Error('Missing API URL');
-  const result = await fetch(`${base}/api/matches${path}`, {
-    cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-  });
-  if (!result.ok) throw new Error('Could not load match');
-  return result.json();
-}
+type Frame =
+  | ({ type: 'ball' } & Ball)
+  | ({ type: 'chat' } & ChatMessage)
+  | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
+  | { type: 'leaderboard'; leaderboard: Leader[] };
 
 async function deliveries(since: number, signal: AbortSignal) {
-  const { balls } = await get<{ balls: Ball[] }>(`/demo/balls?since=${since}`, signal);
+  const { balls } = await api<{ balls: Ball[] }>(`/api/matches/demo/balls?since=${since}`, {
+    signal,
+  });
   if (!Array.isArray(balls)) throw new Error('Invalid ball feed');
   return balls;
 }
@@ -56,6 +69,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
     const ws = new WebSocket(socketUrl(lastSeq()));
     socket = ws;
     let buffer: Ball[] | null = [];
+    let precedingBall: Ball | undefined;
 
     // There is no end-of-replay frame. REST gives a finite snapshot to count,
     // and fills the gap even on servers that only broadcast live deliveries.
@@ -78,7 +92,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
         if (state.banner === reconnecting) {
           const count = missed.filter((ball) => ball.seq > since).length;
           const banner = `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered`;
-          update({ balls, banner });
+          update({ balls, banner, connection: state.connection + 1 });
           bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
         } else {
           update({ balls });
@@ -91,13 +105,39 @@ export function subscribe(onChange: (state: FeedState) => void) {
     ws.onopen = catchUp;
     ws.onmessage = (event) => {
       if (ws !== socket) return;
-      let ball: Ball & { type: string };
+      let frame: Frame;
       try {
-        ball = JSON.parse(event.data);
+        frame = JSON.parse(event.data);
       } catch {
         return;
       }
-      if (ball?.type !== 'ball' || !Number.isSafeInteger(ball.seq) || ball.seq <= lastSeq()) return;
+      if (frame?.type === 'chat' && Number.isSafeInteger(frame.id) && frame.user) {
+        update({ chat: mergeMessages(state.chat, [frame]) });
+        return;
+      }
+      if (frame?.type === 'leaderboard' && Array.isArray(frame.leaderboard)) {
+        update({ leaderboard: frame.leaderboard });
+        return;
+      }
+      if (frame?.type === 'over_scored') {
+        // The event omits cycle. The server always sends the closing ball first,
+        // even when it ends a game or is still waiting in the catch-up buffer.
+        const last = precedingBall ?? state.balls.at(-1);
+        if (
+          !last ||
+          last.innings !== frame.innings ||
+          last.over !== frame.over ||
+          !buckets.includes(frame.bucket)
+        )
+          return;
+        const score = { ...frame, cycle: last.cycle };
+        update({ scores: [...state.scores, score].slice(-20) });
+        return;
+      }
+      if (frame?.type !== 'ball' || !Number.isSafeInteger(frame.seq)) return;
+      const ball = frame;
+      precedingBall = ball;
+      if (ball.seq <= lastSeq()) return;
       if (buffer) {
         buffer.push(ball);
       } else if (ball.seq > lastSeq() + 1) {
@@ -131,7 +171,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
   async function start() {
     try {
       const [matches, balls] = await Promise.all([
-        get<Match[]>('', lifetime.signal),
+        api<Match[]>('/api/matches', { signal: lifetime.signal }),
         deliveries(0, lifetime.signal),
       ]);
       if (lifetime.signal.aborted) return;

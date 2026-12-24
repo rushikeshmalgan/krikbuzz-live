@@ -1,5 +1,6 @@
 export type Match = {
   id: string;
+  cycle: number;
   teamA: string;
   teamB: string;
   status: 'live' | 'stopped';
@@ -24,8 +25,8 @@ export type Ball = {
   commentarySource: 'ai' | 'template' | null;
 };
 
-const BALLS_PER_OVER = 6;
-const DEMO_OVERS = 5;
+export const BALLS_PER_OVER = 6;
+export const DEMO_OVERS = 5;
 
 // Both feeds are ordered. Keep the current game only, even when REST includes
 // the previous game or a reconnect crosses a simulator reset.
@@ -40,7 +41,7 @@ export function appendBalls(history: Ball[], incoming: Ball[]): Ball[] {
   return next;
 }
 
-function runsNeeded(balls: Ball[]) {
+export function runsNeeded(balls: Ball[]) {
   const last = balls.at(-1);
   if (last?.innings !== 2) return null;
   const first = balls.findLast((ball) => ball.innings === 1);
