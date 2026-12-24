@@ -62,7 +62,7 @@ Point `DATABASE_URL` at a local database: the server's simulator bowls balls int
 
 ## Checks
 
-- `npm test` runs the server and web tests. Tests that need Postgres use `TEST_DATABASE_URL`, and are reported as skipped without it. On 24 Dec: server 53 files and 739 tests, web 5 files and 34 tests, all passing.
+- `npm test` runs the server and web tests. Tests that need Postgres use `TEST_DATABASE_URL`, and are reported as skipped without it. On 24 Dec: server 54 files and 739 tests, web 5 files and 34 tests, all passing.
 - `npm run typecheck`, `npm run lint` (ESLint and Prettier), `npm run build`.
 - Load test: `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo 50`
 - Smoke test of a deployment: `npx tsx apps/server/src/scripts/smoke.ts https://<api-host> --origin https://<web-origin>`
