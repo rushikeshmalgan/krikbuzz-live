@@ -41,7 +41,7 @@ Verification: test: connect with since=N while balls are arriving → received s
 Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broadcast after commit with one serialisation per ball, heartbeat 30 s, backpressure (drop over 256 KiB), fan count, close codes 4000/4004/1011. Replay then: a stub in `realtime/replay.ts` (`replayMissed`), with the design in its comment.
 Status (24 Dec): replay built. Claude (chat) wrote it from the design in `replay.ts`'s comment and the author reviewed it; Claude Code applied it: `createReplay(pool, hub)` in `realtime/replay.ts`, with the buffering in `hub.ts`.
 - Decisions: since null → live only; since at or above the latest ball → nothing replayed; since older than retained → starts at the oldest kept ball; more than 1000 balls buffered → the fan is dropped and reconnects.
-- Tests: `replay.test.ts` (7, real hub and a fake pool), `hub.test.ts`, and the verification test above in `realtime.integration.test.ts`. That test runs the real server and test database: 6 balls are stored and the fan reconnects with since 3, then gets 4, 5, 6 and the live 7 and 8, each once, in order.
+- Tests: `replay.test.ts` (7, real hub and a fake pool), `replay.integration.test.ts` (13, the same cases and more on the test database), `hub.test.ts`, and the verification test above in `realtime.integration.test.ts`. That test runs the real server and test database: 6 balls are stored and the fan reconnects with since 3, then gets 4, 5, 6 and the live 7 and 8, each once, in order.
 
 ### T-008: Load test script
 Requirements: FR-RT-03 | Files: apps/server/src/scripts/load-ws.ts (logic in src/load/load.ts)

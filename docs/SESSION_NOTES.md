@@ -1,9 +1,9 @@
 # Session notes
 
 **Date:** Thu 24 Dec 2026
-**Current task:** the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). Its fresh-clone check and live run come after the commit, so they are in my report. Before it, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Current task:** the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
 **Next exact action (you):**
-1. **Stop the second simulator:** your local `npm run dev` (API on port 4000) uses the production database with its simulator on, so live fans miss half the balls. See "Live results (24 Dec, after the AI deploy)".
+1. Done (24 Dec, by 09:38 IST): your local server is stopped, and `SIM_ENABLED=false` is in your `.env`, so it no longer writes balls to production. What it had caused is in "Live results (24 Dec, after the AI deploy)".
 2. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
 3. Switch AI on: see "To switch AI on" in "AI commentary and grounded Ask (24 Dec)".
 4. Decide on FR-AI-01: AI commentary for every ball, or for big moments only, as built.
@@ -555,14 +555,34 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
   - a full buffer drops the fan;
   - a fan dropped mid-replay stops the replay and its buffer is cleared.
 - `realtime.integration.test.ts` (new; the real server and test database): 6 balls are stored and a fan connects with since 3. It gets 4, 5, 6, then the live 7 and 8, each once and in order. Each frame equals the REST feed's ball plus `type` and `sentAt`. No further ball arrives in the next 200 ms.
-- My overnight harness (task 3) was never committed, because your patch brought its own tests. It is kept outside the repo; see my report.
+- `replay.integration.test.ts`: my overnight harness (task 3), committed after your replay as "test: replay harness". It has 13 tests with the real hub, real ball rows and the test database:
+  - the 9 cases of your list: an empty backlog (twice); the normal gap, with 45 and 46 arriving during the backlog query; since ahead of the latest ball; no since; since older than retained; a buffer of 1000 flushed; the fan dropped at 1001; a disconnect mid-replay;
+  - 4 checks of its own helpers.
+  - Before committing it I changed three things: the adapter now calls `createReplay`, the skip is gone, and the 1001 case asserts the behaviour you decided (the fan is terminated and the replay resolves) instead of allowing either a close or an error.
 
 **Verification (real output, 24 Dec):**
 - `git apply --check`, then `git apply`: exit 0 on a fresh clone of `a2cc658` and on my working clone. The patch's code is unchanged; I only updated one stale comment in `hub.ts` (`since` "not used yet").
 - Fresh clone with the patch, before my test and docs: `npm ci`, typecheck, lint with Prettier and all tests, each exit 0. Server 53 files, 725 tests (`replay.test.ts` 7); web 5 files, 34 tests. No other test run used the test database meanwhile.
 - The new integration test passes (863 ms). Against the code before the patch it fails, as it should: `expected [ …(2) ] to have a length of 5 but got 2` (only the live 7 and 8 came). The patched files were then restored, with identical hashes.
-- My overnight harness, run once against the patch as a throwaway, not committed: its 9 cases and 4 helper checks pass on the test database. The cases include since ahead of the latest ball, since older than retained, a buffer of 1000 flushed and of 1001 closed, and a disconnect mid-replay.
+- My overnight harness, first run against the patch as a throwaway copy (before I committed it): its 9 cases and 4 helper checks pass on the test database. The cases include since ahead of the latest ball, since older than retained, a buffer of 1000 flushed and of 1001 closed, and a disconnect mid-replay.
 - Working clone: typecheck exit 0; lint (ESLint and Prettier) exit 0.
+- Before the push, a fresh clone of `7c51ec4` ran `npm ci` 0, typecheck 0, lint 0 (Prettier included) and build 0. Its tests: server 53 files, 726 passed; web 5 files, 34 passed. No other test run used the database meanwhile.
+- The harness as committed: 13 passed. Two planted faults, each run on its own with the file restored afterwards (hashes identical), are each caught by the case meant for them:
+  - a hub that drops at 1002 instead of 1001 fails "drops the fan at 1001";
+  - a flush that re-sends a seq the backlog sent fails "normal gap".
+
+**Live (24 Dec, after the replay deploy):** `7c51ec4` was pushed at 09:40:52 IST. The new code answered at 09:42:05 IST: a fan with since 35884 was sent 35885 to 35889 at once; the old code sent none. Your local simulator was off by then: one ball every 2.54 s, as with Render alone.
+- **Reconnect check (09:42:49 IST): PASS.**
+  - A watcher saw live ball 35909, then a second fan connected with since 35904.
+  - That fan got 35905 to 35909 within 344 to 346 ms of opening. They had been bowled 11.7 to 1.7 s before they were sent, so they came from the database.
+  - Then it got the live 35910 to 35917, every 2.5 s, each 121 to 131 ms after it was bowled.
+  - No gap, no repeat, ascending, and nothing the watcher got that it missed.
+- **Smoke with `--origin https://krikbuzz-live-nine.vercel.app` (09:43:23 IST): 7/7 PASS.** It left the throwaway user smoke+1798085611446@example.com.
+- **Load (09:43:45 IST, 50 clients, 60 s): PASS.** 24 balls (35935 to 35958), 1,200 receipts; none missed, out of order or repeated.
+  - Server time: p50 122 ms, p95 123 ms, max 125 ms.
+  - Network: p50 147 ms, max 179 ms.
+  - Total: p50 269 ms, p95 280 ms, max 300 ms.
+  - With the second writer gone, this is back to the 08:01 result.
 
 ---
 
@@ -590,7 +610,8 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
 | Chat: T-012, moderation hook for T-013, GET chat | Done, verified on a fresh clone (web build included), pushed; live smoke and load pass | `205f257` |
 | Over-end ball in one statement | Done, verified on a fresh clone, pushed; live 24 Dec: every over end under 400 ms in total (was 883), smoke passes with `--origin` and `--rate-limit 120` | `ab73fdb` |
 | AI commentary and grounded Ask (T-014, T-015) | Built, verified locally with a fake LLM, pushed; not run against a real provider (no key yet); fresh clone and live run in my report | `a2cc658` |
-| Reconnect replay (T-007) | Written by Claude in chat, reviewed by you, applied unchanged, plus one integration test; verified locally; fresh clone and live run in my report | `feat: reconnect replay` |
+| Reconnect replay (T-007) | Written by Claude in chat, reviewed by you, applied unchanged, plus one integration test; verified on a fresh clone, pushed; live 24 Dec: reconnect check, smoke and load all pass | `7c51ec4` |
+| Replay harness (T-007's database tests) | 13 tests, run against your replay; two planted faults caught; fresh clone and push in my report | `test: replay harness` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
