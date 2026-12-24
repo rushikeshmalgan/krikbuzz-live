@@ -94,6 +94,8 @@ export interface Hub {
   // Sends one ball frame to one fan, with the backpressure check, and records its seq.
   // false = not sent (the socket is closing or the fan was dropped). The replay will use it.
   send(connection: FanConnection, seq: number, frame: string): boolean;
+  // Only this fan gets the marker. It has no sequence and never moves lastSentSeq.
+  replayDone(connection: FanConnection, count: number): void;
   // One heartbeat round now; start() runs one every heartbeatMs.
   heartbeat(): void;
   start(): void;
@@ -223,6 +225,9 @@ export function createHub({
     broadcastBall,
     broadcast,
     send,
+    replayDone(connection, count) {
+      deliver(connection, JSON.stringify({ type: 'replay_done', count }));
+    },
     heartbeat,
     start() {
       if (timer === undefined) {

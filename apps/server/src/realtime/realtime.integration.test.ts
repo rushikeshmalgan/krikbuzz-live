@@ -99,13 +99,20 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       await vi.waitFor(() => {
         expect(server.hub.fanCount('demo')).toBe(3);
         expect(server.hub.fanCount('other')).toBe(1);
+        for (const each of fans) {
+          expect(each.messages).toHaveLength(1);
+          expect(JSON.parse(each.messages[0]?.text ?? 'null')).toEqual({
+            type: 'replay_done',
+            count: 0,
+          });
+        }
       });
 
       await simulator.tick();
       await simulator.tick();
       await vi.waitFor(() => {
         for (const each of fans) {
-          expect(each.messages).toHaveLength(2);
+          expect(each.messages).toHaveLength(3);
         }
       });
 
@@ -121,7 +128,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         sentAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) as unknown,
       }));
       const received = fans.map((each) =>
-        each.messages.map((message) => JSON.parse(message.text) as Record<string, string>),
+        each.messages.slice(1).map((message) => JSON.parse(message.text) as Record<string, string>),
       );
       for (const [i, each] of fans.entries()) {
         expect(received[i]).toEqual(expected);
@@ -179,6 +186,14 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       // And no ball comes twice later on (from the replay's buffer).
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(ballFrames()).toHaveLength(5);
+      // Either live tick may have joined the buffer before the replay flushed.
+      const frames = back.messages.map(({ text }) => JSON.parse(text) as { type: string });
+      const boundary = frames.findIndex((frame) => frame.type === 'replay_done');
+      const count = frames.slice(0, boundary).filter((frame) => frame.type === 'ball').length;
+      expect(count).toBeGreaterThanOrEqual(3);
+      expect(frames.filter((frame) => frame.type === 'replay_done')).toEqual([
+        { type: 'replay_done', count },
+      ]);
     });
 
     it('exposes the fan count per match, which falls when fans leave', async () => {

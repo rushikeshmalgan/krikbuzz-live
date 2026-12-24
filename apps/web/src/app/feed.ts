@@ -25,7 +25,8 @@ export const initialFeed: FeedState = {
 export const reconnecting = 'Reconnecting…';
 
 type Frame =
-  | ({ type: 'ball'; createdAt: string; sentAt: string } & Ball)
+  | ({ type: 'ball' } & Ball)
+  | { type: 'replay_done'; count: number }
   | { type: 'commentary'; seq: number; text: string; source: 'ai' }
   | ({ type: 'chat' } & ChatMessage)
   | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
@@ -56,8 +57,6 @@ export function subscribe(onChange: (state: FeedState) => void) {
   let retryTimer: ReturnType<typeof setTimeout>;
   let bannerTimer: ReturnType<typeof setTimeout>;
   let delay = 1000;
-  // A second disconnect during replay resumes from the new cursor.
-  let recovered = 0;
 
   function update(changes: Partial<FeedState>) {
     state = { ...state, ...changes };
@@ -69,36 +68,21 @@ export function subscribe(onChange: (state: FeedState) => void) {
   function connect() {
     const ws = new WebSocket(socketUrl(lastSeq()));
     socket = ws;
-    let openedAt = 0;
-
-    function backLive() {
-      if (ws !== socket || state.banner !== reconnecting) return;
-      clearTimeout(bannerTimer);
-      delay = 1000;
-      const count = recovered;
-      recovered = 0;
-      update({ banner: `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered` });
-      bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
-    }
-
-    // A stopped simulator may never send a live ball. Don't leave the UI
-    // reconnecting after a full delivery interval of silence.
-    function waitForLive() {
-      clearTimeout(bannerTimer);
-      bannerTimer = setTimeout(backLive, 3000);
-    }
-
-    ws.onopen = () => {
-      if (ws !== socket || state.banner !== reconnecting) return;
-      openedAt = Date.now();
-      waitForLive();
-    };
     ws.onmessage = (event) => {
       if (ws !== socket) return;
       let frame: Frame;
       try {
         frame = JSON.parse(event.data);
       } catch {
+        return;
+      }
+      if (frame?.type === 'replay_done') {
+        // The initial join also has a cursor. Only a reconnect needs a banner.
+        const { count } = frame;
+        if (state.banner !== reconnecting || !Number.isSafeInteger(count) || count < 0) return;
+        delay = 1000;
+        update({ banner: `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered` });
+        bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
         return;
       }
       if (frame?.type === 'commentary') {
@@ -138,18 +122,6 @@ export function subscribe(onChange: (state: FeedState) => void) {
       if (frame?.type !== 'ball' || !Number.isSafeInteger(frame.seq)) return;
       if (frame.seq <= lastSeq()) return;
       update({ balls: appendBalls(state.balls, [frame]) });
-      if (state.banner !== reconnecting) return;
-
-      // Replay and live frames have the same shape. Estimate whether the ball
-      // predates this connection by comparing durations, avoiding clock skew.
-      // This estimate affects only the banner, never delivery acceptance.
-      const age = Date.parse(frame.sentAt) - Date.parse(frame.createdAt);
-      if (age > Date.now() - openedAt) {
-        recovered++;
-        waitForLive();
-      } else {
-        backLive();
-      }
     };
     ws.onclose = ({ code }) => {
       if (ws !== socket) return;

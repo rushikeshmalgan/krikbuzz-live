@@ -27,6 +27,7 @@ export function createReplay(pool: Pool, hub: Hub): ReplayFn {
     // 1. Buffer first, before any await: from here on every live ball for this fan goes to
     //    connection.buffer instead of the socket.
     connection.replaying = true;
+    let count = 0;
     try {
       // 2. High-water mark: every ball up to last_seq is committed. Any later ball commits
       //    after this read, so after the flag went up, so it is in the buffer.
@@ -55,6 +56,7 @@ export function createReplay(pool: Pool, hub: Hub): ReplayFn {
           if (!hub.send(connection, ball.seq, ballFrame(ball))) {
             return;
           }
+          count++;
           cursor = ball.seq;
         }
       }
@@ -69,7 +71,10 @@ export function createReplay(pool: Pool, hub: Hub): ReplayFn {
         if (!hub.send(connection, seq, frame)) {
           return;
         }
+        count++;
       }
+      // Still synchronous with the flush. A failed replay must never signal completion.
+      hub.replayDone(connection, count);
     } finally {
       // 5. Live. Also runs on an error or a dropped fan, so the buffer never outlives the
       //    replay.
