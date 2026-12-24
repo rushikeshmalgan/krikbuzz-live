@@ -95,6 +95,7 @@ Verification: full journey on your phone in incognito.
 ## M5 Sat 26: harden and document
 ### T-018: Contract tests for every [contract] endpoint against the live URL.
 ### T-019: README.md (setup, `.env.example`, live link, test logins, **feature status**, AI usage log) and **ARCHITECTURE.md at the repo root** with diagram, **data model** (from DB_SCHEMA) and trade-offs (decision log) (brief checklist and declaration).
+Status (24 Dec): README.md written: live links, test logins (fans sign up; the admin login is for you to add), feature status, local setup, every `.env.example` name, the checks, the docs and the AI usage log. Still to do: the admin login, ARCHITECTURE.md at the repo root, and the feature status kept current until submission.
 ### T-020: Live load test with 50 and 200 clients; fix what breaks.
 Status (23 Dec): the first 50-client run passed, but an over's last ball took 883 ms of the 1 s limit. Fixed: that ball is now one statement (commit "perf: over-end ball in one statement"). 200 clients: not run yet.
 ### T-021 (if time): G2 innings summary with 3 highlights.
