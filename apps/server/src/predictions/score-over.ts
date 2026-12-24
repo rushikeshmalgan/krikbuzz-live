@@ -1,8 +1,16 @@
-// The T-010 scoring hook (the simulator's onOverComplete). It runs inside the transaction of
-// an over's last ball (the 6th legal ball, or the ball that ends the innings mid-over), so the
-// ball and its over's scoring are saved together or not at all (DB_SCHEMA "Insert a ball",
-// steps 4 to 6): a crash can never leave a completed over unscored.
-import type { OverCompleteContext, OverScored } from '../sim/simulator.js';
+// T-010 scoring of an over's last ball (the 6th legal ball, or the ball that ends the innings
+// mid-over), in one of two ways; either way the ball and its over's scoring are saved together
+// or not at all (DB_SCHEMA "Insert a ball", steps 4 to 6): a crash can never leave a completed
+// over unscored.
+// - scoreInStatement: in the ball's own statement, one round trip. The usual way (23 Dec).
+// - scoreOver (the simulator's onOverComplete): inside the transaction of the locked path,
+//   for the over ends the one statement can't score (see bowlFromKnown in sim/simulator.ts).
+import {
+  BALL_CTES,
+  type InStatementScoring,
+  type OverCompleteContext,
+  type OverScored,
+} from '../sim/simulator.js';
 import { bucketFor, pointsFor } from './scoring.js';
 
 // Claim the over, then score its predictions only if this claim inserted the row: one
@@ -62,3 +70,50 @@ export async function scoreOver({
   ]);
   return claimed.rows.length === 0 ? null : { innings, over, runs, bucket };
 }
+
+// An over's last ball and its over's scoring in ONE statement: the ball's three CTEs
+// (BALL_CTES, WRITE_BALL's $1 to $20), then CLAIM_AND_SCORE's two with every parameter moved
+// up by 20 ($21 to $29). `claimed` selects FROM moved, so the guard holds for the whole
+// statement: if the match changed and no ball is stored, no over is claimed or scored.
+// - The over's runs ($25) come from the simulator, which adds up the balls it stored; this
+//   ball is not in `balls` yet for this statement, so it couldn't SUM them.
+// - The statement sees the predictions as they were when it began, even if it then waits for
+//   a prediction holding the match row. Enough here: the simulator only sends it after the
+//   over's first delivery, and every prediction for the over was saved before that delivery.
+// - Returns the stored ball, plus over_scored: true if this statement claimed the over.
+const BALL_AND_CLAIM_AND_SCORE = `
+  WITH ${BALL_CTES}, claimed AS (
+    INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket)
+    SELECT $21, $22, $23, $24, $25, $26 FROM moved
+    ON CONFLICT DO NOTHING
+    RETURNING over_no
+  ), scored AS (
+    UPDATE predictions
+    SET points = CASE bucket WHEN '0-5' THEN $27::smallint
+                             WHEN '6-10' THEN $28::smallint
+                             WHEN '11+' THEN $29::smallint END
+    WHERE match_id = $21 AND cycle = $22 AND innings = $23 AND over_no = $24 AND points IS NULL
+      AND EXISTS (SELECT 1 FROM claimed)
+  )
+  SELECT stored.*, EXISTS (SELECT 1 FROM claimed) AS over_scored FROM stored`;
+
+export const scoreInStatement: InStatementScoring = {
+  sql: BALL_AND_CLAIM_AND_SCORE,
+  forOver({ matchId, cycle, innings, over, runs }) {
+    const bucket = bucketFor(runs);
+    return {
+      params: [
+        matchId,
+        cycle,
+        innings,
+        over,
+        runs,
+        bucket,
+        pointsFor('0-5', bucket),
+        pointsFor('6-10', bucket),
+        pointsFor('11+', bucket),
+      ],
+      scored: { innings, over, runs, bucket },
+    };
+  },
+};

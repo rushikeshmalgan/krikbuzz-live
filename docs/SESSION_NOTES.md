@@ -1,8 +1,8 @@
 # Session notes
 
 **Date:** Wed 23 Dec 2026
-**Current task:** fan chat (T-012, plus the moderation hook for T-013), done (commit "feat: chat with rate limit and moderation"; see "Chat (23 Dec)"). Pushed before it: T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
-**Next exact action (you):** once Render runs the T-010 commit or later, the live load test (50, then 200 clients). An over's last ball now takes about 6 round trips, so look at those balls in particular. Thursday: T-013's LLM moderator, passed as `createModerator({ llm })` in `server.ts` (see "Chat (23 Dec)").
+**Current task:** over-end latency, done: an over's last ball is one statement too (commit "perf: over-end ball in one statement"; see "Over-end ball in one statement (23 Dec)", and "Live results (23 Dec)" for the run that found it). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Next exact action (you):** read my report for this commit's live run (load, smoke with `--origin`, smoke with `--rate-limit 120`): it ran after the commit, so it isn't in these notes. Then the 200-client live load test (T-020). Thursday: T-013's LLM moderator, passed as `createModerator({ llm })` in `server.ts` (see "Chat (23 Dec)").
 **Still pending for you (listed before T-009; I don't know which are done):** the replay in `apps/server/src/realtime/replay.ts` (design in the comment above `replayMissed`); the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
 
 ## Decisions (23 Dec, yours)
@@ -302,6 +302,70 @@ Paths below are under `apps/server/src`. No schema change: `chat_messages` has e
 
 **Not verified:** anything on Supabase, Render or Vercel; the LLM moderator (Thursday).
 
+## Live results (23 Dec, after the chat deploy)
+Run by me against `205f257`, from a fresh clone (your folder's `node_modules` was broken).
+- **Deploy:** Render served the chat endpoint at 21:44:58 IST, about 2.5 minutes after the push.
+- **Smoke (21:46 IST, without `--origin` or `--rate-limit`): all checks passed.**
+  ```
+  PASS  health: HTTP 200 in 515 ms
+  PASS  signup: HTTP 201 in 902 ms (smoke+1798042584167@example.com)
+  PASS  login: HTTP 200 in 756 ms
+  PASS  duplicate signup: HTTP 409 EMAIL_TAKEN
+  PASS  websocket, no Origin: opened in 1212 ms, still open after 2 s
+  PASS  websocket, unknown Origin: opened in 1204 ms, still open after 2 s
+  ```
+  It left one throwaway user in production. CORS and the auth rate limit were not checked in that run.
+- **Load (21:47 IST, 50 clients, 30 s): PASS, max 883 ms.** 12 balls (seq 16726 to 16737), 600 receipts, no misses, no repeats, nothing out of order; this machine's clock was 9 ms ahead (removed).
+  - Server time (createdAt to sentAt): 121 to 123 ms for 11 balls, and **724 ms for seq 16732**: the 6th legal ball of over 2 in innings 2 (checked with `GET /balls`), an over's last ball.
+  - Network (sentAt to arrival): p50 153 ms, max 181 ms. Total: p50 275 ms, p95 875 ms, max 883 ms.
+  - So a round trip from Render to Supabase is about 120 ms. An over's last ball took six of them on the locked path with the scoring hook: 883 ms in all, against the 1 s limit. The next section fixes that.
+- **Chat index (local test database, not live):** `EXPLAIN ANALYZE` of the chat GET with 400,000 messages (200,000 in one match), rolled back afterwards: 1.1 ms with `chat_match_idx (match_id, created_at DESC)` (an index scan reading 51 rows), 587 ms with an index on `match_id` only.
+
+## Over-end ball in one statement (23 Dec)
+Paths below are under `apps/server/src`. Why: the live load test above, where an over's last ball took 724 ms on the server against 122 ms for other balls.
+
+**Built (test-first):**
+- `sim/simulator.ts`:
+  - `BALL_CTES`: `WRITE_BALL`'s three steps (`moved`, `stored`, `retained`), exported so the scoring statement can start with them. `WRITE_BALL` is built from them and unchanged.
+  - The new option `scoreInStatement`, set with `onOverComplete`: the statement that also scores the over, and its parameters.
+  - The simulator now also remembers the runs of the current over so far (`overRuns`), added up from the balls it stored. They are unknown (null) after it reads the match mid-over on the locked path.
+  - An over's last ball is one statement when those runs are known and the ball is not the over's first delivery. Otherwise, or if the guard refuses it, it takes the locked path with the hook, as before.
+- `predictions/score-over.ts`: `BALL_AND_CLAIM_AND_SCORE` is `BALL_CTES`, then `CLAIM_AND_SCORE`'s two CTEs with every parameter moved up by 20; `claimed` selects `FROM moved`, so nothing is claimed or scored unless the ball was stored. `scoreInStatement` takes the bucket and points from the same pure functions. `scoreOver`, the hook, is unchanged.
+- `server.ts`: passes `scoreInStatement` with `onOverComplete: scoreOver`.
+- `predictions/queries.ts`: comment only (the new statement starts with the same `UPDATE matches`, so it conflicts with `FOR SHARE` the same way).
+- No schema change or migration, no new library, no API change. `realtime/replay.ts`, `realtime/connection.ts` and `auth/middleware.ts` are untouched.
+
+**Why one statement is safe (for the walkthrough):**
+- A statement reads every table as it was when it began, even if it then waits for a lock; only the row it waited for is read again (READ COMMITTED). So it cannot see a prediction saved while it waits.
+- After an over's first delivery that doesn't matter: the over locked at that delivery (T-009), so every prediction for it was saved before. A prediction the statement waits for is for a later over.
+- At the first delivery it would: a ball that opens and ends an over (all out, or the chase won, at the over's first ball) is also the ball that locks it. That ball takes the locked path, whose later statements see a prediction saved while it waited.
+- The over's runs come from memory, so they must cover every delivery of the over. The guard makes sure nobody else stored a ball in between; after a mid-over read the runs are unknown, and the locked path sums them from `balls`.
+
+**Tests (`predictions/scoring.integration.test.ts`; its simulator is now set up as the server sets it up):**
+- One round trip: an over's last ball makes exactly one `query` call (counted on `pg.Client.prototype.query`) and scores the over (10 and 3 points).
+- It waits, like every ball, for a prediction holding the match row, then scores only its own over: the waiting prediction, for the next over, stays unscored.
+- An over that ends at its first delivery takes the locked path, so a prediction held at that moment is scored.
+- A ball another simulator stored mid-over (a deploy overlap): the over's runs are summed from the database (11 runs, "11+"), not taken from memory.
+- An over already in `scored_overs`: no points, `overScored` null.
+- A match stopped just before an over's last ball: the guard refuses the statement, so no ball is stored and nothing is claimed or scored (`claimed` selects `FROM moved`).
+- Unchanged: the T-009 race tests in `predictions.integration.test.ts` (both orders), "two transactions scoring the same over at once", and "running the hook again". The file's other scoring tests now go through the one statement for most overs.
+
+**Verification (real output, 23 Dec):**
+- RED first: with the new tests on the old code, 3 of 11 failed. The one-round-trip test failed with `expected "query" to be called 1 times, but got 6 times`, and the waiting test with `No query like %WITH moved% waited for a lock`. The first-delivery test failed with `deadlock detected` in that run, a leftover of the waiting test's failure: run alone on the old code it passes, as it should, because the old code always takes the locked path. The mid-over and already-scored tests passed on the old code too: they guard behaviour the locked path already had, and the mutations below show they now guard the new path.
+- GREEN: the scoring file 12 of 12 (with the stopped-match test, added after GREEN); with the simulator and prediction test files, 53 of 53.
+- Mutation check: each fault alone, the scoring file run against it, then the file restored from a backup (hashes identical). All 7 caught:
+  - one statement even at the over's first delivery: the first-delivery test fails;
+  - the over's runs taken as 0 after a mid-over read: the mid-over test fails;
+  - no `EXISTS (claimed)` on the UPDATE: the already-scored and stopped-match tests fail;
+  - no `ON CONFLICT DO NOTHING`: the already-scored test fails;
+  - the claim not guarded by `moved` (`VALUES`): the stopped-match test fails;
+  - extras left out of the over's runs: the two existing extras tests fail (they now go through the one statement);
+  - `overScored` reported when nothing was claimed: the already-scored test fails.
+- Full server suite in my working clone (a fresh clone of `205f257` with `npm ci`): green 5 times in a row (595, 595, 595, 596 and 596 tests; the last two include the stopped-match test). One run before those failed, and I don't know which test: I had kept only the last 25 lines of its output. It has not come back since.
+- typecheck exit 0; lint (ESLint + Prettier) exit 0 after `prettier --write` wrapped one line of the new test; build: the server compiled and the web app built and prerendered `/` (that run's exit code was lost when my session restarted).
+- No migration: the change uses `scored_overs` and `predictions` as they are.
+- Before the push, a fresh clone of this commit runs `npm ci`, typecheck, lint, tests and build; those results come after the commit, so they are in my report.
+
 ---
 
 ## Status
@@ -320,12 +384,13 @@ Paths below are under `apps/server/src`. No schema change: `chat_messages` has e
 | Web build dependencies for Vercel | Done, verified locally, pushed | `8d48cf1` |
 | Template commentary, invented line-ups, migration 002 | Done, verified locally, pushed; migration 002 run on Supabase (you) | `7e36743` |
 | T-007 WebSocket hub (replay: you) | Hub done, verified locally, pushed; replay pending | `602a2cf` |
-| T-008 load script | Built; passes locally with 50 and 200 clients; now splits server and network time and removes the clock offset; live run pending (you) | `602a2cf`, this commit |
+| T-008 load script | Built; passes locally with 50 and 200 clients; splits server and network time and removes the clock offset; live 23 Dec: 50 clients PASS, max 883 ms; 200 clients live not run yet | `602a2cf`, `36aeb50` |
 | Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally, pushed | `33bebea` |
 | Ball latency (one statement per ball), `sentAt`, admin password reset | Done, verified locally, pushed | `36aeb50` |
 | T-009 predictions (lock designed by you) | Done, verified locally, pushed | `7c408fc` |
 | T-010 scoring and leaderboard (T-011 merged in) | Done, verified locally, pushed | `e7a167a` |
-| Chat: T-012, moderation hook for T-013, GET chat | Done, verified locally (web build blocked by a running `next dev`) | `feat: chat with rate limit and moderation` |
+| Chat: T-012, moderation hook for T-013, GET chat | Done, verified on a fresh clone (web build included), pushed; live smoke and load pass | `205f257` |
+| Over-end ball in one statement | Done, verified locally; the live run after its deploy is in my report | `perf: over-end ball in one statement` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -449,4 +514,4 @@ New hashes use cost 10 (was 12): cost 12 took about 0.4 s per login even locally
 
 ## Remaining blockers
 - None known for the live link: deployed on Render and Vercel, smoke checks passing, migration 002 run on Supabase (your report, 23 Dec).
-- Open (you): the replay (T-007); the live load test (T-008); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count; an always-on host (T-008c).
+- Open (you): the replay (T-007); the 200-client live load test (T-020); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count; an always-on host (T-008c).

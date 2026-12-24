@@ -7,7 +7,7 @@ import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
 import { DEMO_MATCH } from './db/seed.js';
 import { scoredOverMessages } from './predictions/live.js';
-import { scoreOver } from './predictions/score-over.js';
+import { scoreInStatement, scoreOver } from './predictions/score-over.js';
 import { createConnectionHandler } from './realtime/connection.js';
 import { createHub, type Hub } from './realtime/hub.js';
 import { createSimulator, type Simulator } from './sim/simulator.js';
@@ -56,13 +56,15 @@ export function startServer(
 
   // Bowls for the demo match whether or not anyone is connected. Each tick checks the
   // match status in the database, so /simulate stop and start work through the row. Each
-  // over is scored inside the transaction of its last ball (T-010).
+  // over is scored with its last ball (T-010): usually in that ball's own statement, else
+  // inside the transaction of the locked path.
   const simulator = config.simulator.enabled
     ? createSimulator({
         pool,
         matchId: DEMO_MATCH.id,
         intervalMs: config.simulator.intervalMs,
         onOverComplete: scoreOver,
+        scoreInStatement,
       })
     : null;
 
