@@ -7,7 +7,7 @@ import { buckets, nextOver, pointsFor, type Bucket, type PickResult } from './pr
 import { useSnapshot } from './use-snapshot';
 
 function Leaderboard({ live, userId }: { live: Leader[] | null; userId?: string }) {
-  const board = useSnapshot<{ leaderboard: Leader[] }>('/api/matches/demo/leaderboard', 0);
+  const board = useSnapshot<{ leaderboard: Leader[] }>('/api/matches/demo/leaderboard');
   // An update received after opening the tab wins over the in-flight snapshot.
   const [atOpen] = useState(live);
   const rows = live !== atOpen ? live : board.data?.leaderboard;
@@ -227,7 +227,7 @@ export function Predict({ match, feed, session, picks, onSignIn, onPick }: Predi
           )}
         </section>
       )}
-      <Leaderboard key={feed.connection} live={feed.leaderboard} userId={session?.user.id} />
+      <Leaderboard live={feed.leaderboard} userId={session?.user.id} />
     </>
   );
 }

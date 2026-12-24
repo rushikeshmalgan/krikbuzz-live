@@ -9,7 +9,6 @@ export type FeedState = {
   chat: ChatMessage[];
   leaderboard: Leader[] | null;
   scores: ScoredOver[];
-  connection: number;
   banner: string;
   error: string | null;
 };
@@ -20,20 +19,20 @@ export const initialFeed: FeedState = {
   chat: [],
   leaderboard: null,
   scores: [],
-  connection: 0,
   banner: '',
   error: null,
 };
 export const reconnecting = 'Reconnecting…';
 
 type Frame =
-  | ({ type: 'ball' } & Ball)
+  | ({ type: 'ball'; createdAt: string; sentAt: string } & Ball)
+  | { type: 'commentary'; seq: number; text: string; source: 'ai' }
   | ({ type: 'chat' } & ChatMessage)
   | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
   | { type: 'leaderboard'; leaderboard: Leader[] };
 
-async function deliveries(since: number, signal: AbortSignal) {
-  const { balls } = await api<{ balls: Ball[] }>(`/api/matches/demo/balls?since=${since}`, {
+async function initialDeliveries(signal: AbortSignal) {
+  const { balls } = await api<{ balls: Ball[] }>('/api/matches/demo/balls?since=0', {
     signal,
   });
   if (!Array.isArray(balls)) throw new Error('Invalid ball feed');
@@ -57,6 +56,8 @@ export function subscribe(onChange: (state: FeedState) => void) {
   let retryTimer: ReturnType<typeof setTimeout>;
   let bannerTimer: ReturnType<typeof setTimeout>;
   let delay = 1000;
+  // A second disconnect during replay resumes from the new cursor.
+  let recovered = 0;
 
   function update(changes: Partial<FeedState>) {
     state = { ...state, ...changes };
@@ -68,47 +69,48 @@ export function subscribe(onChange: (state: FeedState) => void) {
   function connect() {
     const ws = new WebSocket(socketUrl(lastSeq()));
     socket = ws;
-    let buffer: Ball[] | null = [];
-    let precedingBall: Ball | undefined;
+    let openedAt = 0;
 
-    // There is no end-of-replay frame. REST gives a finite snapshot to count,
-    // and fills the gap even on servers that only broadcast live deliveries.
-    async function catchUp() {
-      const since = lastSeq();
-      try {
-        let missed = await deliveries(since, lifetime.signal);
-        if (ws !== socket) return;
-        // WebSocket open can precede room admission. If the first queued
-        // frame skips a ball after our snapshot, read again now we're in.
-        const through = missed.at(-1)?.seq ?? since;
-        const next = buffer?.find((ball) => ball.seq > through);
-        if (next && next.seq > through + 1) {
-          missed = await deliveries(since, lifetime.signal);
-          if (ws !== socket) return;
-        }
-        const balls = appendBalls(state.balls, missed.concat(buffer ?? []));
-        buffer = null;
-        delay = 1000;
-        if (state.banner === reconnecting) {
-          const count = missed.filter((ball) => ball.seq > since).length;
-          const banner = `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered`;
-          update({ balls, banner, connection: state.connection + 1 });
-          bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
-        } else {
-          update({ balls });
-        }
-      } catch {
-        if (ws === socket) ws.close();
-      }
+    function backLive() {
+      if (ws !== socket || state.banner !== reconnecting) return;
+      clearTimeout(bannerTimer);
+      delay = 1000;
+      const count = recovered;
+      recovered = 0;
+      update({ banner: `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered` });
+      bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
     }
 
-    ws.onopen = catchUp;
+    // A stopped simulator may never send a live ball. Don't leave the UI
+    // reconnecting after a full delivery interval of silence.
+    function waitForLive() {
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(backLive, 3000);
+    }
+
+    ws.onopen = () => {
+      if (ws !== socket || state.banner !== reconnecting) return;
+      openedAt = Date.now();
+      waitForLive();
+    };
     ws.onmessage = (event) => {
       if (ws !== socket) return;
       let frame: Frame;
       try {
         frame = JSON.parse(event.data);
       } catch {
+        return;
+      }
+      if (frame?.type === 'commentary') {
+        // Non-ball broadcasts may overtake the replay. Never queue an orphan
+        // or move the sequence cursor for a replacement line.
+        if (frame.source !== 'ai' || typeof frame.text !== 'string') return;
+        const index = state.balls.findIndex((ball) => ball.seq === frame.seq);
+        const ball = state.balls[index];
+        if (!ball) return;
+        const balls = state.balls.slice();
+        balls[index] = { ...ball, commentary: frame.text, commentarySource: frame.source };
+        update({ balls });
         return;
       }
       if (frame?.type === 'chat' && Number.isSafeInteger(frame.id) && frame.user) {
@@ -120,9 +122,8 @@ export function subscribe(onChange: (state: FeedState) => void) {
         return;
       }
       if (frame?.type === 'over_scored') {
-        // The event omits cycle. The server always sends the closing ball first,
-        // even when it ends a game or is still waiting in the catch-up buffer.
-        const last = precedingBall ?? state.balls.at(-1);
+        // The event omits cycle. Use the matching closing delivery.
+        const last = state.balls.at(-1);
         if (
           !last ||
           last.innings !== frame.innings ||
@@ -135,17 +136,19 @@ export function subscribe(onChange: (state: FeedState) => void) {
         return;
       }
       if (frame?.type !== 'ball' || !Number.isSafeInteger(frame.seq)) return;
-      const ball = frame;
-      precedingBall = ball;
-      if (ball.seq <= lastSeq()) return;
-      if (buffer) {
-        buffer.push(ball);
-      } else if (ball.seq > lastSeq() + 1) {
-        // A ball could have landed before the server finished joining the room.
-        buffer = [ball];
-        void catchUp();
+      if (frame.seq <= lastSeq()) return;
+      update({ balls: appendBalls(state.balls, [frame]) });
+      if (state.banner !== reconnecting) return;
+
+      // Replay and live frames have the same shape. Estimate whether the ball
+      // predates this connection by comparing durations, avoiding clock skew.
+      // This estimate affects only the banner, never delivery acceptance.
+      const age = Date.parse(frame.sentAt) - Date.parse(frame.createdAt);
+      if (age > Date.now() - openedAt) {
+        recovered++;
+        waitForLive();
       } else {
-        update({ balls: appendBalls(state.balls, [ball]) });
+        backLive();
       }
     };
     ws.onclose = ({ code }) => {
@@ -172,7 +175,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
     try {
       const [matches, balls] = await Promise.all([
         api<Match[]>('/api/matches', { signal: lifetime.signal }),
-        deliveries(0, lifetime.signal),
+        initialDeliveries(lifetime.signal),
       ]);
       if (lifetime.signal.aborted) return;
       const match = matches.find((item) => item.id === 'demo');

@@ -7,7 +7,6 @@ type ChatProps = {
   session: Session | null;
   onSignIn: () => void;
   incoming: ChatMessage[];
-  connection: number;
   cooldown: ReturnType<typeof useChatCooldown>;
 };
 
@@ -32,11 +31,8 @@ export function useChatCooldown(userId?: string) {
   };
 }
 
-export function Chat({ session, onSignIn, incoming, connection, cooldown }: ChatProps) {
-  const history = useSnapshot<{ messages: ChatMessage[] }>(
-    '/api/matches/demo/chat?limit=50',
-    connection,
-  );
+export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
+  const history = useSnapshot<{ messages: ChatMessage[] }>('/api/matches/demo/chat?limit=50');
   const [sent, setSent] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);

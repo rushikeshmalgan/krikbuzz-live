@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 
-// Chat and rankings receive events while their initial or reconnect GET is pending.
+// Chat and rankings receive events while their initial GET is pending.
 // Keep snapshots separate from those events so a slow response cannot erase them.
-export function useSnapshot<T>(path: string, connection: number) {
+export function useSnapshot<T>(path: string) {
   const [attempt, setAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState<{ data: T | null; request: string }>();
-  const request = `${path}:${connection}:${attempt}`;
+  const request = `${path}:${attempt}`;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
