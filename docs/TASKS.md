@@ -34,11 +34,14 @@ Verification: unit tests for over counting with wides/no-balls, wickets, innings
 
 ### T-006: merged into T-005 (22 Dec)
 
-### T-007: WebSocket hub and replay **[YOU: replay]**
+### T-007: WebSocket hub and replay
 Requirements: FR-RT-01..04 | Depends: T-005
 Acceptance: per-match rooms; broadcast after commit; replay = subscribe + buffer → fix a high-water mark → send DB backlog since `since` up to it in batches of 500 → flush buffer in seq order skipping seq ≤ last sent → live; heartbeat ping every 30 s.
 Verification: test: connect with since=N while balls are arriving → received seqs are exactly N+1, N+2, ... with no gap or duplicate. | Risk: high
-Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broadcast after commit with one serialisation per ball, heartbeat 30 s, backpressure (drop over 256 KiB), fan count, close codes 4000/4004/1011. Replay: **YOU**, in `realtime/replay.ts` (`replayMissed` is a stub; the design is in its comment). The verification test above comes with the replay.
+Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broadcast after commit with one serialisation per ball, heartbeat 30 s, backpressure (drop over 256 KiB), fan count, close codes 4000/4004/1011. Replay then: a stub in `realtime/replay.ts` (`replayMissed`), with the design in its comment.
+Status (24 Dec): replay built. Claude (chat) wrote it from the design in `replay.ts`'s comment and the author reviewed it; Claude Code applied it: `createReplay(pool, hub)` in `realtime/replay.ts`, with the buffering in `hub.ts`.
+- Decisions: since null → live only; since at or above the latest ball → nothing replayed; since older than retained → starts at the oldest kept ball; more than 1000 balls buffered → the fan is dropped and reconnects.
+- Tests: `replay.test.ts` (7, real hub and a fake pool), `hub.test.ts`, and the verification test above in `realtime.integration.test.ts`. That test runs the real server and test database: 6 balls are stored and the fan reconnects with since 3, then gets 4, 5, 6 and the live 7 and 8, each once, in order.
 
 ### T-008: Load test script
 Requirements: FR-RT-03 | Files: apps/server/src/scripts/load-ws.ts (logic in src/load/load.ts)

@@ -72,6 +72,8 @@ describe('createFanConnection', () => {
       since: 42,
       alive: true,
       lastSentSeq: 0,
+      replaying: false,
+      buffer: [],
     });
   });
 });

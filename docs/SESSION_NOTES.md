@@ -1,13 +1,15 @@
 # Session notes
 
 **Date:** Thu 24 Dec 2026
-**Current task:** overnight run (your list of 24 Dec). AI commentary and grounded Ask (T-014, T-015) are built and tested with a fake LLM, but not run against a real provider: there is no key yet (commit "feat: AI commentary and grounded Ask"; see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Current task:** the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). Its fresh-clone check and live run come after the commit, so they are in my report. Before it, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
 **Next exact action (you):**
-1. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
-2. Switch AI on: see "To switch AI on" in "AI commentary and grounded Ask (24 Dec)".
-3. Decide on FR-AI-01: AI commentary for every ball, or for big moments only, as built.
-4. Then the 200-client live load test (T-020), and T-013's LLM moderator, passed as `createModerator({ llm })` in `server.ts` (see "Chat (23 Dec)"). The `LlmProvider` from this commit can serve it.
-**Still pending for you (listed before T-009; I don't know which are done):** the replay in `apps/server/src/realtime/replay.ts` (design in the comment above `replayMissed`); the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
+1. **Stop the second simulator:** your local `npm run dev` (API on port 4000) uses the production database with its simulator on, so live fans miss half the balls. See "Live results (24 Dec, after the AI deploy)".
+2. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
+3. Switch AI on: see "To switch AI on" in "AI commentary and grounded Ask (24 Dec)".
+4. Decide on FR-AI-01: AI commentary for every ball, or for big moments only, as built.
+5. Restore `apps/server/src/realtime/replay.ts` in your `krikbuzz-web` worktree (branch web-ui): the patch text was saved over that file. There: `git checkout -- apps/server/src/realtime/replay.ts`.
+6. Then the 200-client live load test (T-020), and T-013's LLM moderator, passed as `createModerator({ llm })` in `server.ts` (see "Chat (23 Dec)"). The `LlmProvider` from the AI commit can serve it.
+**Still pending for you (listed before T-009; I don't know which are done):** the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
 
 ## Decisions (23 Dec, yours)
 1. **Commentary budget (brief comparison #5):** the LLM is used only while at least one fan is connected to the match; otherwise a template line with `"source": "template"`. Either way the line is generated **after** the ball is broadcast, so it never blocks it. Recorded in PRD FR-AI-01, API_SPEC (Ball `commentary`, WebSocket `commentary` message), ARCHITECTURE row 7 and T-014. Built in T-014; T-005 only leaves the hook.
@@ -75,7 +77,7 @@
   - `fanCount(matchId)` is for T-014.
   - Also the heartbeat and the backpressure check.
   - `send()` records `lastSentSeq` on each connection; the broadcast uses it, and the replay will too.
-- `replay.ts`: **yours.** `replayMissed` does nothing yet. The comment above it gives the buffering design:
+- `replay.ts` (24 Dec: built, see "Reconnect replay (24 Dec)"): **yours.** `replayMissed` does nothing yet. The comment above it gives the buffering design:
   - the two fields to add (`replaying`, `buffer`) and where the buffer check goes (`broadcastBall`, before `send`);
   - the order: raise the flag before any await, then the high-water mark, the backlog through `hub.send`, the flush deduplicated on `lastSentSeq`, then live, with no await between the flush and the switch.
 - `server.ts`:
@@ -376,7 +378,7 @@ Run by me against `ab73fdb`, from a fresh clone of it (your folder's `node_modul
 - **Deploy:** pushed at 07:58 IST.
   - My watcher, a fan socket that times every over's last ball, saw the new code at 07:59:46 IST. Over end seq 31571 took 123 ms on the server; the two over ends before the deploy took 717 and 715 ms.
   - During the switch, no ball came for 13 s (07:59:29 to 07:59:42 IST). Then the old instance closed the socket (1006).
-  - The watcher reconnected without `since`, so it missed seq 31565 to 31570. The replay (yours) is what covers that gap; this change did not cause it.
+  - The watcher reconnected without `since`, so it missed seq 31565 to 31570. The replay (built later that day) is what covers that gap; this change did not cause it.
 - **Load (08:01 IST, 50 clients, 60 s): PASS.** 23 balls (seq 31622 to 31644) and 1,150 receipts. No misses, no repeats, nothing out of order. This machine's clock was 310 ms ahead (removed).
   - Server time: p50 123 ms, p95 124 ms, max 126 ms. Network: p50 179 ms, p95 356 ms, max 418 ms. Total: p50 302 ms, p95 479 ms, max 541 ms.
   - **Over ends (the target):**
@@ -505,6 +507,63 @@ Paths below are under `apps/server/src`. This is task 2 of your overnight list. 
 - The budget counts commentary only. Ask has its 5-a-minute limit per user but no daily cap.
 - The day's count is in memory: a restart, or a deploy, starts it again.
 
+## Live results (24 Dec, after the AI deploy)
+Run by me against `a2cc658`.
+- **Rebased before the push:** your merge of PR #2 (`07c1643`, web only) landed while I worked. My commit was rebased onto it; no file was in both.
+- **Fresh clone of `a2cc658`:** `npm ci`, typecheck, lint, tests and build all exit 0. Tests: server 52 files, 718 passed; web 5 files, 34 passed.
+- **Deploy:** pushed at 08:49:08 IST. At 08:50:09 IST, `POST /api/matches/demo/ask` without a token answered 401 instead of 404: the new code was serving.
+- **Load (08:51:42 IST, 50 clients, 60 s): FAIL, not caused by this commit.**
+  - 48 balls (seq 33607 to 33654) where one writer makes 24. Every client missed the same 24 balls.
+  - Server time p50 601 ms, p95 1133 ms, max 1149 ms. Network p50 166 ms, max 355 ms. Total max 1306 ms.
+- **Cause: a second simulator writing to the production database.**
+  - It is a local `npm run dev` in `krikbuzz-live` on your machine, started at 08:18:47 IST: the API on port 4000, using the root `.env`.
+  - Its `/api/matches` shows the live match's state (the same cycle, and seq within one ball), so it reads the production database, and its simulator is on.
+  - Two writers, each bowling every 2.5 s, make a ball every 1.25 s. Render's fans get only Render's balls. Each writer's first ball after the other's takes the locked path (600 to 1150 ms).
+- **Why it isn't this commit:**
+  - The seq count says the second writer has been running since about 08:20, half an hour before the push. From about 08:02 (seq 31644) to 08:52:57 (seq 33654) is 2010 balls in about 3057 s, where one writer makes about 1220.
+  - It was still running 6 minutes after the deploy.
+  - `server.ts` creates one simulator; this commit only adds a listener to it.
+  - So nothing was reverted.
+- **Smoke with `--origin https://krikbuzz-live-nine.vercel.app` (08:55:34 IST): all 7 checks passed.** It left the throwaway user smoke+1798082738415@example.com.
+- **To fix (you):** stop that dev server, or give it `SIM_ENABLED=false` (or a local `DATABASE_URL`). Then re-run the load test.
+
+## Reconnect replay (24 Dec)
+Claude wrote it in chat from the design in `replay.ts`'s comment, and you reviewed it. Claude Code applied your patch unchanged (`git apply --check`, then `git apply`) and added one integration test. CLAUDE.md rule 2 now reserves no code.
+
+**What the patch changes:**
+- `replay.ts`: `createReplay(pool, hub)` returns the replay.
+  - No `since`: it returns at once (live only).
+  - Otherwise it sets `connection.replaying` before any await and reads the high-water mark (`matches.last_seq`). Then it sends the backlog (`seq > since`, up to the mark) through `hub.send`, in pages of 500.
+  - Then it flushes the buffered live balls, skipping any seq already sent, and goes live. `finally` clears the buffer and the flag.
+- `hub.ts`: each connection has `replaying` and `buffer`. `broadcastBall` buffers a ball for a fan whose replay is running. When 1000 balls are waiting (`MAX_REPLAY_BUFFER`) it drops the fan (`replay buffer full`); tests lower the limit with `maxReplayBuffer`.
+- `connection.ts`: the default replay is `createReplay(pool, hub)`. `replay.ts` imports only a type from `connection.ts`, so there is no import cycle at run time.
+- `hub.test.ts`: the two new fields in the expected connection.
+
+**Decisions** (API_SPEC "Replay on connect", TASKS T-007):
+- since null → live only.
+- since at or above the latest ball → nothing replayed.
+- since older than retained → starts at the oldest kept ball.
+- more than 1000 balls buffered → the fan is dropped and reconnects.
+
+**Tests:**
+- `replay.test.ts` (from the patch; 7 tests, the real hub and a fake pool):
+  - the missed balls in order, then live;
+  - a ball committed during the replay arrives once, after the backlog;
+  - no since;
+  - since at or past the latest ball;
+  - since older than the retained history;
+  - a full buffer drops the fan;
+  - a fan dropped mid-replay stops the replay and its buffer is cleared.
+- `realtime.integration.test.ts` (new; the real server and test database): 6 balls are stored and a fan connects with since 3. It gets 4, 5, 6, then the live 7 and 8, each once and in order. Each frame equals the REST feed's ball plus `type` and `sentAt`. No further ball arrives in the next 200 ms.
+- My overnight harness (task 3) was never committed, because your patch brought its own tests. It is kept outside the repo; see my report.
+
+**Verification (real output, 24 Dec):**
+- `git apply --check`, then `git apply`: exit 0 on a fresh clone of `a2cc658` and on my working clone. The patch's code is unchanged; I only updated one stale comment in `hub.ts` (`since` "not used yet").
+- Fresh clone with the patch, before my test and docs: `npm ci`, typecheck, lint with Prettier and all tests, each exit 0. Server 53 files, 725 tests (`replay.test.ts` 7); web 5 files, 34 tests. No other test run used the test database meanwhile.
+- The new integration test passes (863 ms). Against the code before the patch it fails, as it should: `expected [ …(2) ] to have a length of 5 but got 2` (only the live 7 and 8 came). The patched files were then restored, with identical hashes.
+- My overnight harness, run once against the patch as a throwaway, not committed: its 9 cases and 4 helper checks pass on the test database. The cases include since ahead of the latest ball, since older than retained, a buffer of 1000 flushed and of 1001 closed, and a disconnect mid-replay.
+- Working clone: typecheck exit 0; lint (ESLint and Prettier) exit 0.
+
 ---
 
 ## Status
@@ -522,7 +581,7 @@ Paths below are under `apps/server/src`. This is task 2 of your overnight list. 
 | T-005 simulator and matches endpoints | Done, verified, pushed | `564d870` |
 | Web build dependencies for Vercel | Done, verified locally, pushed | `8d48cf1` |
 | Template commentary, invented line-ups, migration 002 | Done, verified locally, pushed; migration 002 run on Supabase (you) | `7e36743` |
-| T-007 WebSocket hub (replay: you) | Hub done, verified locally, pushed; replay pending | `602a2cf` |
+| T-007 WebSocket hub and replay | Hub done, verified locally, pushed; replay built 24 Dec (row below) | `602a2cf` |
 | T-008 load script | Built; passes locally with 50 and 200 clients; splits server and network time and removes the clock offset; live 23 Dec: 50 clients PASS, max 883 ms; 200 clients live not run yet | `602a2cf`, `36aeb50` |
 | Smoke WebSocket hold, `LOG_PROXY_CHAIN` check, AI usage log | Done, verified locally, pushed | `33bebea` |
 | Ball latency (one statement per ball), `sentAt`, admin password reset | Done, verified locally, pushed | `36aeb50` |
@@ -530,7 +589,8 @@ Paths below are under `apps/server/src`. This is task 2 of your overnight list. 
 | T-010 scoring and leaderboard (T-011 merged in) | Done, verified locally, pushed | `e7a167a` |
 | Chat: T-012, moderation hook for T-013, GET chat | Done, verified on a fresh clone (web build included), pushed; live smoke and load pass | `205f257` |
 | Over-end ball in one statement | Done, verified on a fresh clone, pushed; live 24 Dec: every over end under 400 ms in total (was 883), smoke passes with `--origin` and `--rate-limit 120` | `ab73fdb` |
-| AI commentary and grounded Ask (T-014, T-015) | Built, verified locally with a fake LLM; not run against a real provider (no key yet); fresh clone and live run in my report | `feat: AI commentary and grounded Ask` |
+| AI commentary and grounded Ask (T-014, T-015) | Built, verified locally with a fake LLM, pushed; not run against a real provider (no key yet); fresh clone and live run in my report | `a2cc658` |
+| Reconnect replay (T-007) | Written by Claude in chat, reviewed by you, applied unchanged, plus one integration test; verified locally; fresh clone and live run in my report | `feat: reconnect replay` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 
@@ -631,7 +691,7 @@ Every error is `{ "error": { "code", "message" } }`. Extra rules the spec doesn'
 4. Smoke script WebSocket check: **done 23 Dec.** It passed as soon as the socket opened, so a missing demo match (4004 comes after `open`) went unnoticed; each socket must now stay open 2 s.
 
 ## Work you implement personally (later tasks)
-- WebSocket reconnect replay (T-007). The prediction lock (T-009) was designed by you and written by Claude Code (23 Dec).
+- None any more (24 Dec): Claude wrote the reconnect replay (T-007) in chat and you reviewed it. You designed the prediction lock (T-009) and Claude Code wrote it (23 Dec).
 
 ## T-004 (deploy readiness)
 **Brief:** compared on 22 Dec (see "Brief comparison"). `docs/*.local.md` is git-ignored (confirmed with `git check-ignore`).
@@ -654,4 +714,4 @@ New hashes use cost 10 (was 12): cost 12 took about 0.4 s per login even locally
 
 ## Remaining blockers
 - None known for the live link: deployed on Render and Vercel, smoke checks passing, migration 002 run on Supabase (your report, 23 Dec).
-- Open (you): the replay (T-007); the 200-client live load test (T-020); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count; an always-on host (T-008c).
+- Open (you): the 200-client live load test (T-020); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count; an always-on host (T-008c).

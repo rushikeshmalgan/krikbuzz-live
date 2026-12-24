@@ -26,7 +26,7 @@ Real-time cricket match centre with AI (AccioJob India AI Open, Round 2). Scored
 
 ## Rules for the agent
 1. Work on one task from TASKS.md. Show a plan first and wait for approval.
-2. The author writes the reconnect replay (`realtime/replay.ts`): for it, review and explain; don't write it. The author designed the prediction lock (T-009); Claude Code wrote it.
+2. No code is reserved any more. The reconnect replay (`realtime/replay.ts`, with the hub's buffering) was written by Claude (chat) and reviewed by the author. The author designed the prediction lock (T-009); Claude Code wrote it.
 3. Ask before adding a library, changing the schema or changing any API shape.
 4. Never commit secrets. `.env` stays ignored; `.env.example` holds names only.
 5. Never run `git reset --hard`, `git clean -fd` or `git push --force` without explicit approval.

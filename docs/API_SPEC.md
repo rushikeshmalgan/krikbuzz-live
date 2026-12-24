@@ -93,7 +93,7 @@ Field rules:
 
 ### WebSocket /ws?matchId=<id>&since=<seq>  **[contract]**  (FR-RT-01..04, brief M3)
 Auth: none to watch.
-Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` is read and stored but not used until the replay is built (below).
+Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` drives the replay (below).
 Server → client messages:
 - `{ "type": "ball", "seq": 1042, ...Ball, "sentAt": "2026-12-22T10:00:00.064Z" }` **[contract: type + integer seq]**
   - `sentAt` (ours, 23 Dec): when the server sent the message, on its own clock, in the same format as `createdAt`. It is built once per ball, so every fan of the match gets the same value. `sentAt` minus `createdAt` is the server's share of the delay, measured on one clock. A replayed ball gets the time of the replay. REST balls have no `sentAt`.
@@ -108,13 +108,17 @@ Replay on connect (missed balls since `since`, then live):
 3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none).
 4. Flush the buffered balls in seq order, skipping any seq already sent (deduplicate), then switch the socket to live mode.
 
-**Status (23 Dec):** not built yet (T-007, YOU; design in `apps/server/src/realtime/replay.ts`). Until then a fan gets live balls from the moment it joins.
+**Status (24 Dec):** built (T-007: `apps/server/src/realtime/replay.ts`, with the buffering in `hub.ts`). Decisions:
+- No `since`: live only, nothing is replayed (a first visit).
+- `since` at or above the latest ball (e.g. a client that saw the database before a reset): nothing is replayed; the fan goes live.
+- `since` older than the oldest retained ball: the replay starts at the oldest ball kept.
+- More than 1000 live balls buffered during a replay: the fan is dropped (the socket is terminated, so the client sees 1006) and reconnects.
 
 Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed.
 Historical gaps caused by retention are allowed (if `since` is older than the oldest retained ball, replay starts there). Gaps or duplicates within retained replay and live delivery are not.
 Close codes: 4004 unknown match, 4000 bad params.
 - Reasons (ours): 4000 `matchId is required`, `matchId must be given once` or `since must be a non-negative integer`; 4004 `Unknown match`.
-- 1011 `Server error` (ours): the database could not answer the match check (later also: the replay failed). The client may reconnect.
+- 1011 `Server error` (ours): the database could not answer the match check or the replay. The client may reconnect.
 - The query and the match are checked after the handshake, so these refusals are close codes, never HTTP errors. Only a path other than `/ws` gets HTTP 404.
 
 Connection rules (ours):
