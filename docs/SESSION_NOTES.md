@@ -1,7 +1,7 @@
 # Session notes
 
 **Date:** Thu 24 Dec 2026
-**Current task:** breaks between play (FR-SIM-06), commit "feat: pre-match and innings breaks" (see "Breaks between play (24 Dec)"). Before it: AI commentary on every ball while fans watch (FR-AI-01) `6d41ea9`, pushed (see "AI commentary on every ball (24 Dec)"). Before that: the single-ball over in one round trip `4bdead1`, pushed and verified live (see "Single-ball over in one round trip (24 Dec)"). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Current task:** your edge-case list (T-015c), commit "fix: edge cases from the priority list" (see "Edge cases (24 Dec)"). Before it: breaks between play (FR-SIM-06) `f88e60d`, pushed (see "Breaks between play (24 Dec)"). Before that: AI commentary on every ball while fans watch (FR-AI-01) `6d41ea9`, pushed (see "AI commentary on every ball (24 Dec)"). Before that: the single-ball over in one round trip `4bdead1`, pushed and verified live (see "Single-ball over in one round trip (24 Dec)"). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
 **Next exact action (you):**
 1. Done (24 Dec, by 09:38 IST): your local server is stopped, and `SIM_ENABLED=false` is in your `.env`, so it no longer writes balls to production. What it had caused is in "Live results (24 Dec, after the AI deploy)".
 2. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
@@ -653,7 +653,19 @@ Your request: a pre-match break after a cycle's result (`PRE_MATCH_MS`, default 
 
 **RISK (yours to weigh):** the brief asks for "at least one ball every 3 seconds". A break is 10 to 20 s without a ball, about 30 s of every 3-minute cycle. `PRE_MATCH_MS=0` and `INNINGS_BREAK_MS=0` on Render turn breaks off without a deploy of new code.
 
+**Live (24 Dec, 21:00):** smoke 7/7. `GET /api/matches` showed `innings_break` with `resumesAt` and target 52, then `live` at the next ball. The load test failed twice on the 1 s limit (max 1332 and 1055 ms; p95 564 and 394 ms) with the server leg flat at 120 to 123 ms, as this morning (p50 121 ms): the excess was this machine's network leg (max 1209 and 934 ms), as on every run this evening before this change. Details in my report.
+
 **Accepted:** `match_status` isn't sent on connect (`GET /api/matches` gives it at page load; a fan who reconnects during a break sees no countdown). A `reset` during a break waits for that break's end in the simulator that started it.
+
+## Edge cases (24 Dec)
+
+Your request named nine items of an edge-case list by number (23, 24, 25, 5, 6, 7, 9, 11, 15); the list itself didn't come through, so only those nine are covered. Each is in TASKS T-015c as Handled, Fixed now or Accept, with its file and test.
+
+- **Fixed now:** 23 (names: word list, no email address), 5 (OVER_LOCKED moves the panel on), 6 (one request per tap on the client; the server already allowed one per over), 7 (void picks shown as "Void"), 9 (reconnect when the tab is shown), 11 (no banner for a drop under 1 s), 15 (Ask's no-key answer before any ball).
+- **Handled already:** 24 (the leaderboard has names only; whole-entry tests), 25 (one constant theme script; a new test fails on any other raw HTML).
+- **Accepted:** a pick voided by an admin reset shows "No result"; a socket that died silently while hidden waits for the browser; Ask in the pre-match break knows only the new game.
+- **Tests:** server `auth.routes.test.ts` (3 cases), `ask.test.ts` (3), `ask.integration.test.ts` and `facts.integration.test.ts` (updated); web `predictions.test.ts` (2), `single-flight.test.ts`, `no-raw-html.test.ts`, `feed.test.ts` (2 new, 1 updated). Ten planted faults (4 server, 6 web) were each caught; the files were restored with identical hashes.
+- No migration, no new library, no API shape change (two more 400 VALIDATION_ERROR messages on signup).
 
 ---
 
@@ -685,7 +697,8 @@ Your request: a pre-match break after a cycle's result (`PRE_MATCH_MS`, default 
 | Replay harness (T-007's database tests) | 13 tests, run against your replay; two planted faults caught; verified on a fresh clone, pushed | `ba16616` |
 | Single-ball over in one round trip | Done, verified on a fresh clone, pushed; live 24 Dec: smoke 7/7, load PASS (max 366 ms in all) | `4bdead1` |
 | AI commentary on every ball (FR-AI-01) | Done, verified on a fresh clone, pushed; live 24 Dec: smoke 7/7, no AI lines yet (no key seen) | `6d41ea9` |
-| Breaks between play (FR-SIM-06) | Done, verified locally; fresh clone and live run in my report | `feat: pre-match and innings breaks` |
+| Breaks between play (FR-SIM-06) | Done, verified on a fresh clone, pushed; live 24 Dec: smoke 7/7, `innings_break` seen; load FAIL twice on network (server leg flat at 121 ms) | `f88e60d` |
+| Edge cases (T-015c, your nine items) | Done, verified locally; fresh clone and live run in my report | `fix: edge cases from the priority list` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 

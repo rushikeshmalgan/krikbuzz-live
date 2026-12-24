@@ -63,8 +63,11 @@ function count(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
+// Before the first ball there is no score to give, only who bats first.
 const scoreLine = (s: Situation): string =>
-  `${s.battingTeam} are ${s.runs}/${s.wickets} after ${s.overs} overs.`;
+  s.started
+    ? `${s.battingTeam} are ${s.runs}/${s.wickets} after ${s.overs} overs.`
+    : `No ball has been bowled yet in this match. ${s.battingTeam} bat first.`;
 
 const runRateLine = (s: Situation): string =>
   s.runRate === null ? 'There is no run rate yet.' : `The run rate is ${s.runRate}.`;

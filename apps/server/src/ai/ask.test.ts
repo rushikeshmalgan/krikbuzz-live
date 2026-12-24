@@ -15,6 +15,7 @@ const chase: Situation = {
   wickets: 2,
   overs: '3.4',
   runRate: 9.27,
+  started: true,
   chase: { target: 46, runsNeeded: 12, ballsLeft: 8, requiredRate: 9 },
 };
 
@@ -192,6 +193,7 @@ describe('Ask without an LLM (no LLM_API_KEY)', () => {
       wickets: 1,
       overs: '1.0',
       runRate: 13,
+      started: true,
       chase: null,
     };
 
@@ -205,20 +207,47 @@ describe('Ask without an LLM (no LLM_API_KEY)', () => {
     );
   });
 
-  it('says there is no run rate before the first legal ball', async () => {
-    const notStarted: Situation = {
+  it('says there is no run rate before the first legal ball (a wide has been bowled)', async () => {
+    const wideOnly: Situation = {
       innings: 1,
       battingTeam: 'India',
-      runs: 0,
+      runs: 1,
       wickets: 0,
       overs: '0.0',
       runRate: null,
+      started: true,
       chase: null,
     };
 
-    const answer = await askerWith(null, factsWith(notStarted)).ask('demo', 'Run rate?');
+    const answer = await askerWith(null, factsWith(wideOnly)).ask('demo', 'Run rate?');
 
-    expect(answer).toBe('India are 0/0 after 0.0 overs. There is no run rate yet.');
+    expect(answer).toBe('India are 1/0 after 0.0 overs. There is no run rate yet.');
+  });
+
+  // Before any ball of the match (a new cycle, during the pre-match break or after a reset).
+  const notStarted: Situation = {
+    innings: 1,
+    battingTeam: 'India',
+    runs: 0,
+    wickets: 0,
+    overs: '0.0',
+    runRate: null,
+    started: false,
+    chase: null,
+  };
+
+  it.each([
+    ["What's the score?", 'No ball has been bowled yet in this match. India bat first.'],
+    [
+      'Run rate?',
+      'No ball has been bowled yet in this match. India bat first. There is no run rate yet.',
+    ],
+    [
+      'What is the target?',
+      'No ball has been bowled yet in this match. India bat first. India are batting first, so there is no target yet.',
+    ],
+  ])('before any ball, answers "%s" without a score', async (question, expected) => {
+    expect(await askerWith(null, factsWith(notStarted)).ask('demo', question)).toBe(expected);
   });
 
   it('says AI is unavailable for any other question', async () => {

@@ -54,6 +54,19 @@ export function runsNeeded(balls: Ball[]) {
   return first ? first.score.runs + 1 - last.score.runs : null;
 }
 
+// Has this innings of the current game ended: all out, out of overs, or the chase won?
+export function inningsEnded(balls: Ball[], innings: 1 | 2): boolean {
+  const last = balls.at(-1);
+  if (!last || last.innings < innings) return false;
+  if (last.innings > innings) return true;
+  const needed = runsNeeded(balls);
+  return (
+    last.score.wickets === 10 ||
+    (last.over === DEMO_OVERS && last.ballInOver === BALLS_PER_OVER) ||
+    (needed !== null && needed <= 0)
+  );
+}
+
 export function chase(balls: Ball[]) {
   const last = balls.at(-1);
   const needed = runsNeeded(balls);

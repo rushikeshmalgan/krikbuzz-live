@@ -27,7 +27,7 @@ Success: 200 `{"status":"ok"}`. Exactly this body.
 Auth: none
 Request: `{ "email": string, "password": string (≥8), "name": string (1–50) }`
 Success: 201 `{ "token": "...", "user": { "id", "email", "name", "role" } }` (ASSUMPTION: 201; the brief gives the body, not the status code)
-Validation (ours): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409.
+Validation (ours): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409. Since 24 Dec, `name` (shown to every fan in chat and on the leaderboard) gets the chat word list, look-alikes included ("Name isn’t allowed"), and may not be an email address ("Name must not be an email address"); both are 400 VALIDATION_ERROR, the same shape as every other rule.
 Errors: 400 VALIDATION_ERROR, 409 EMAIL_TAKEN, 429 RATE_LIMITED
 Rate limit: see "Auth rate limit" below.
 

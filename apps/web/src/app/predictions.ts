@@ -27,6 +27,20 @@ export function nextOver(balls: Ball[], match: Match): Over | null {
   return over < DEMO_OVERS ? { cycle, innings, over: over + 1 } : null;
 }
 
+// After a 409 OVER_LOCKED for `locked`: the server has bowled that over's first ball before the
+// feed showed it, so offer the over after it instead of waiting for the ball to arrive.
+export function skipLocked(target: Over | null, locked: Over | undefined): Over | null {
+  if (!target || !locked) return target;
+  const same =
+    target.cycle === locked.cycle &&
+    target.innings === locked.innings &&
+    target.over === locked.over;
+  if (!same) return target;
+  if (locked.over < DEMO_OVERS) return { ...locked, over: locked.over + 1 };
+  // The chase's final over has started: nothing is left to pick in this game.
+  return locked.innings === 1 ? { cycle: locked.cycle, innings: 2, over: 1 } : null;
+}
+
 export function pointsFor(pick: Bucket, result: Bucket): number {
   if (pick === result) return 10;
   return Math.abs(buckets.indexOf(pick) - buckets.indexOf(result)) === 1 ? 3 : 0;

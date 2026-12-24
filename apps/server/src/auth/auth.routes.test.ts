@@ -74,6 +74,15 @@ describe('POST /api/auth/signup validation', () => {
     ['a blank name', { ...valid, name: '   ' }, 'Name must be 1–50 characters'],
     ['a 51-character name', { ...valid, name: 'x'.repeat(51) }, 'Name must be 1–50 characters'],
     ['a number as the name', { ...valid, name: 42 }, 'Name is required'],
+    // Names are shown to every fan (chat, leaderboard): the chat word list applies to them too.
+    ['a blocked word in the name', { ...valid, name: 'Big Asshole' }, 'Name isn’t allowed'],
+    ['a look-alike blocked word', { ...valid, name: 'r3tard' }, 'Name isn’t allowed'],
+    // The leaderboard shows names, so an email address there would publish it.
+    [
+      'an email address as the name',
+      { ...valid, name: 'fan@example.com' },
+      'Name must not be an email address',
+    ],
   ])('answers 400 VALIDATION_ERROR for %s', async (_label, body, message) => {
     const result = await post('/api/auth/signup', JSON.stringify(body));
 

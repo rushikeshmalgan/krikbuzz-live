@@ -88,6 +88,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       wickets: 0,
       overs: '0.0',
       runRate: null,
+      started: false,
       chase: null,
     });
     expect(lines(facts.text)).toEqual([
@@ -114,6 +115,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       wickets: 1,
       overs: '1.0',
       runRate: 13,
+      started: true,
       chase: null,
     });
     expect(lines(facts.text).slice(3)).toEqual([
@@ -160,6 +162,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       wickets: 0,
       overs: '0.2',
       runRate: 15,
+      started: true,
       chase: { target: 9, runsNeeded: 4, ballsLeft: 4, requiredRate: 6 },
     });
     expect(lines(facts.text).slice(3)).toEqual([

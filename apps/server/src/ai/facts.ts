@@ -27,6 +27,7 @@ export interface Situation {
   wickets: number;
   overs: string;
   runRate: number | null; // null before the innings' first legal ball
+  started: boolean; // false before the match's first ball (a wide counts)
   chase: Chase | null; // innings 2 only
 }
 
@@ -264,6 +265,7 @@ function factsFrom(row: FactsRow): MatchFacts {
       wickets: now.wickets,
       overs: formatOvers(now.legal_balls),
       runRate: runRate(now.runs, now.legal_balls),
+      started: recent.length > 0,
       chase,
     },
     text: lines.join('\n'),

@@ -74,7 +74,12 @@ async function start() {
   const changed = vi.fn<Parameters<typeof subscribe>[0]>();
   const stop = subscribe(changed);
   await vi.advanceTimersByTimeAsync(0);
-  return { requests, stop, state: () => changed.mock.lastCall![0] };
+  return {
+    requests,
+    stop,
+    state: () => changed.mock.lastCall![0],
+    banners: () => changed.mock.calls.map(([feed]) => feed.banner),
+  };
 }
 
 afterEach(() => {
@@ -101,8 +106,9 @@ it('uses REST only at startup and counts unique replay balls before the first li
   expect(state().balls.map((b) => b.seq)).toEqual([1, 2]);
 
   first.onclose!({ code: 1006 });
-  expect(state().banner).toBe('Reconnecting…');
+  expect(state().banner).toBe('');
   await vi.advanceTimersByTimeAsync(1000);
+  expect(state().banner).toBe('Reconnecting…');
   const second = sockets[1]!;
   expect(String(second.url)).toBe('wss://api.test/ws?matchId=demo&since=2');
   second.onopen!();
@@ -281,6 +287,52 @@ it('finishes on quiet connections when play is stopped', async () => {
   await vi.advanceTimersByTimeAsync(3000);
   expect(state().banner).toBe('');
   stop();
+});
+
+it('shows Reconnecting… only after a second down; a shorter drop shows no banner at all', async () => {
+  const { state, banners, stop } = await start();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  sockets[0]!.onopen!();
+  sockets[0]!.onclose!({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[1]!.onopen!();
+  sockets[1]!.sendFrame(2);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(state().balls.map((b) => b.seq)).toEqual([1, 2]);
+  expect(banners().every((banner) => banner === '')).toBe(true);
+
+  sockets[1]!.onclose!({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(999);
+  expect(state().banner).toBe('');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state().banner).toBe('Reconnecting…');
+  stop();
+});
+
+it('reconnects at once when the tab becomes visible again, instead of waiting for the retry', async () => {
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  vi.stubGlobal('document', page);
+  const shown = () => page.dispatchEvent(new Event('visibilitychange'));
+  const { stop } = await start();
+  vi.spyOn(Math, 'random').mockReturnValue(1 - Number.EPSILON);
+  sockets[0]!.onopen!();
+  shown();
+  expect(sockets).toHaveLength(1);
+
+  sockets[0]!.onclose!({ code: 1006 });
+  page.visibilityState = 'hidden';
+  shown();
+  expect(sockets).toHaveLength(1);
+  page.visibilityState = 'visible';
+  shown();
+  expect(sockets).toHaveLength(2);
+  expect(sockets[1]!.url).toContain('since=1');
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(sockets).toHaveLength(2);
+
+  stop();
+  shown();
+  expect(sockets).toHaveLength(2);
 });
 
 it.each([4000, 4004])('waits for manual Retry after close code %i', async (code) => {

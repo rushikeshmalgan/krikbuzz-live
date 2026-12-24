@@ -3,7 +3,16 @@ import { api, ApiError, type Leader, type Session } from './api';
 import { reconnecting, type FeedState } from './feed';
 import { type Match } from './match';
 import { overKey, type SavedPick } from './pick-history';
-import { buckets, nextOver, pointsFor, type Bucket, type PickResult } from './predictions';
+import {
+  buckets,
+  nextOver,
+  pointsFor,
+  skipLocked,
+  type Bucket,
+  type Over,
+  type PickResult,
+} from './predictions';
+import { singleFlight } from './single-flight';
 import { useSnapshot } from './use-snapshot';
 
 function Leaderboard({ live, userId }: { live: Leader[] | null; userId?: string }) {
@@ -73,10 +82,14 @@ type PredictProps = {
 
 export function Predict({ match, feed, session, picks, onSignIn, onPick }: PredictProps) {
   const recovering = feed.banner === reconnecting;
-  const target = recovering ? null : nextOver(feed.balls, match);
+  // The over a 409 OVER_LOCKED named: the panel moves past it before the feed shows its ball.
+  const [locked, setLocked] = useState<Over>();
+  const target = recovering ? null : skipLocked(nextOver(feed.balls, match), locked);
   const key = target ? overKey(target) : '';
   const [choice, setChoice] = useState<{ key: string; bucket: Bucket; userId?: string }>();
   const [pending, setPending] = useState(false);
+  // A double tap sends one request (the second tap comes before `pending` has re-rendered).
+  const [once] = useState(singleFlight);
   const [failure, setFailure] = useState<{ userId: string; message: string; closedKey?: string }>();
   const error = failure?.userId === session?.user.id ? failure : undefined;
   const closed = error?.closedKey === key;
@@ -92,6 +105,10 @@ export function Predict({ match, feed, session, picks, onSignIn, onPick }: Predi
     event.preventDefault();
     if (!session) return onSignIn();
     if (!target || !selected || pending || existing || closed) return;
+    await once(() => send(session, target, selected));
+  }
+
+  async function send(session: Session, target: Over, selected: Bucket) {
     setPending(true);
     setFailure(undefined);
     try {
@@ -106,10 +123,10 @@ export function Predict({ match, feed, session, picks, onSignIn, onPick }: Predi
       if (err instanceof ApiError && err.status === 401) return;
       const userId = session.user.id;
       if (err instanceof ApiError && err.status === 409 && err.code === 'OVER_LOCKED') {
+        setLocked(target);
         setFailure({
           userId,
-          closedKey: key,
-          message: `Over ${target.over} has started. Pick a later over.`,
+          message: `Over ${target.over} has started. Pick the next one.`,
         });
       } else if (
         err instanceof ApiError &&
@@ -217,6 +234,10 @@ export function Predict({ match, feed, session, picks, onSignIn, onPick }: Predi
                     </div>
                     {result ? (
                       <span className="earned">+{pointsFor(pick.bucket, result.bucket)} pts</span>
+                    ) : pick.void ? (
+                      <span className="muted" title="The over was never bowled: no points">
+                        Void
+                      </span>
                     ) : (
                       <span className="muted">{past ? 'No result' : 'Pending'}</span>
                     )}

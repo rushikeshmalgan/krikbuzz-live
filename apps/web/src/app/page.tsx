@@ -206,7 +206,7 @@ export default function HomePage() {
   const [feed, setFeed] = useState(initialFeed);
   const [attempt, setAttempt] = useState(0);
   const { match, balls, banner, error } = feed;
-  const { picks, remember } = usePickHistory(session?.user.id, feed.scores);
+  const { picks, remember } = usePickHistory(session?.user.id, feed.scores, feed.balls);
   const cooldown = useChatCooldown(session?.user.id);
   const live = tab === 'Live';
   const stopped = match?.status === 'stopped' && (balls.at(-1)?.seq ?? 0) <= match.lastSeq;

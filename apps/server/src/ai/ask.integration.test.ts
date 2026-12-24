@@ -103,7 +103,10 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       const reply = await ask(fan, { question: "What's the score?" });
 
       expect(reply.status).toBe(200);
-      expect(reply.body).toEqual({ answer: 'India are 0/0 after 0.0 overs.' });
+      // No ball yet in this match: no score to give, only who bats first.
+      expect(reply.body).toEqual({
+        answer: 'No ball has been bowled yet in this match. India bat first.',
+      });
     });
 
     it('answers with the LLM when one is configured', async () => {

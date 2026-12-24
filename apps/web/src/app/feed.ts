@@ -23,6 +23,8 @@ export const initialFeed: FeedState = {
   error: null,
 };
 export const reconnecting = 'Reconnecting…';
+// A drop shorter than this (a network blip, a server deploy's switch) never shows a banner.
+export const BANNER_DELAY_MS = 1000;
 
 type Frame =
   | ({ type: 'ball'; createdAt: string; sentAt: string } & Ball)
@@ -56,7 +58,11 @@ export function subscribe(onChange: (state: FeedState) => void) {
   let socket: WebSocket | undefined;
   let retryTimer: ReturnType<typeof setTimeout>;
   let bannerTimer: ReturnType<typeof setTimeout>;
+  let downTimer: ReturnType<typeof setTimeout>;
   let delay = 1000;
+  // Between a drop and the first live ball after it. The reconnecting banner shows only once
+  // this has lasted BANNER_DELAY_MS, so the replay logic reads this flag, not the banner.
+  let recovering = false;
   // A second disconnect during replay resumes from the new cursor.
   let recovered = 0;
 
@@ -73,11 +79,15 @@ export function subscribe(onChange: (state: FeedState) => void) {
     let openedAt = 0;
 
     function backLive() {
-      if (ws !== socket || state.banner !== reconnecting) return;
+      if (ws !== socket || !recovering) return;
       clearTimeout(bannerTimer);
+      clearTimeout(downTimer);
+      recovering = false;
       delay = 1000;
       const count = recovered;
       recovered = 0;
+      // Back before the banner showed: nothing to announce.
+      if (state.banner !== reconnecting) return;
       update({ banner: `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered` });
       bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
     }
@@ -90,7 +100,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
     }
 
     ws.onopen = () => {
-      if (ws !== socket || state.banner !== reconnecting) return;
+      if (ws !== socket || !recovering) return;
       openedAt = Date.now();
       waitForLive();
     };
@@ -146,7 +156,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
       if (frame?.type !== 'ball' || !Number.isSafeInteger(frame.seq)) return;
       if (frame.seq <= lastSeq()) return;
       update({ balls: appendBalls(state.balls, [frame]) });
-      if (state.banner !== reconnecting) return;
+      if (!recovering) return;
 
       // Replay and live frames have the same shape. Estimate whether the ball
       // predates this connection by comparing durations, avoiding clock skew.
@@ -166,17 +176,33 @@ export function subscribe(onChange: (state: FeedState) => void) {
       // The server rejects the query or match after the WebSocket handshake.
       // Repeating the same request automatically cannot fix either one.
       if (code === 4000 || code === 4004) {
+        recovering = false;
+        clearTimeout(downTimer);
         update({
           banner: '',
           error: code === 4004 ? 'Match not found.' : 'The live feed request was rejected.',
         });
         return;
       }
-      update({ banner: reconnecting });
+      if (!recovering) {
+        // A second drop during recovery keeps the first one's banner timing.
+        recovering = true;
+        if (state.banner) update({ banner: '' });
+        downTimer = setTimeout(() => update({ banner: reconnecting }), BANNER_DELAY_MS);
+      }
       // Full jitter spreads reconnects across the whole window after an outage.
       retryTimer = setTimeout(connect, Math.floor(Math.random() * (delay + 1)));
       delay = Math.min(delay * 2, 10_000);
     };
+  }
+
+  // Back on the tab: a phone may have dropped the socket while the page was hidden, and the next
+  // retry can be up to 10 s away. Reconnect now instead. Not after a rejected request (error).
+  function onVisible() {
+    if (document.visibilityState !== 'visible' || socket || !state.match || state.error) return;
+    clearTimeout(retryTimer);
+    delay = 1000;
+    connect();
   }
 
   async function start() {
@@ -195,11 +221,15 @@ export function subscribe(onChange: (state: FeedState) => void) {
     }
   }
 
+  const page = typeof document === 'undefined' ? undefined : document;
+  page?.addEventListener('visibilitychange', onVisible);
   void start();
   return () => {
     lifetime.abort();
+    page?.removeEventListener('visibilitychange', onVisible);
     clearTimeout(retryTimer);
     clearTimeout(bannerTimer);
+    clearTimeout(downTimer);
     const closing = socket;
     socket = undefined;
     closing?.close();

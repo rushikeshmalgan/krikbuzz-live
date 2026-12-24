@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Ball, Match } from './match';
-import { scorePicks, type SavedPick } from './pick-history';
-import { nextOver, pointsFor } from './predictions';
+import { scorePicks, voidPicks, type SavedPick } from './pick-history';
+import { nextOver, pointsFor, skipLocked } from './predictions';
 
 const match: Match = {
   id: 'demo',
@@ -93,4 +93,62 @@ it('keeps a result after reconnect and separates identical overs in different ga
   expect(saved).toEqual([pick, { ...another, result: score }]);
   expect(scorePicks(saved, [])).toBe(saved);
   expect(scorePicks(saved, [score])).toBe(saved);
+});
+
+it('moves past an over the server reported locked, before the feed shows its first ball', () => {
+  const over3 = { cycle: 1, innings: 1, over: 3 } as const;
+  expect(skipLocked(over3, over3)).toEqual({ cycle: 1, innings: 1, over: 4 });
+  expect(skipLocked(over3, undefined)).toBe(over3);
+  // The feed has caught up and offers a later over itself.
+  expect(skipLocked({ ...over3, over: 4 }, over3)).toEqual({ ...over3, over: 4 });
+  // A different game's over with the same numbers is not the locked one.
+  expect(skipLocked({ ...over3, cycle: 2 }, over3)).toEqual({ ...over3, cycle: 2 });
+  expect(skipLocked({ ...over3, over: 5 }, { ...over3, over: 5 })).toEqual({
+    cycle: 1,
+    innings: 2,
+    over: 1,
+  });
+  expect(
+    skipLocked({ cycle: 1, innings: 2, over: 5 }, { cycle: 1, innings: 2, over: 5 }),
+  ).toBeNull();
+  expect(skipLocked(null, over3)).toBeNull();
+});
+
+it('marks a pick void once its innings has ended without bowling its over, and keeps it', () => {
+  const ball = (over: number, ballInOver: number, score: Partial<Ball['score']> = {}): Ball => ({
+    ...wide,
+    seq: over * 10 + ballInOver,
+    over,
+    ballInOver,
+    legal: true,
+    extraType: null,
+    score: { ...wide.score, ...score },
+  });
+  const pick = (innings: 1 | 2, over: number): SavedPick => ({
+    id: `${innings}-${over}`,
+    cycle: 1,
+    innings,
+    over,
+    bucket: '0-5',
+  });
+  const picks = [pick(1, 3), pick(1, 4), pick(2, 1), { ...pick(1, 5), cycle: 2 }];
+
+  // Innings 1 is still going: nothing is void yet, and the same array comes back.
+  const playing = [ball(1, 6), ball(2, 6), ball(3, 2)];
+  expect(voidPicks(picks, playing)).toBe(picks);
+
+  // All out in over 3: over 4 of innings 1 will never be bowled. Over 3 was bowled (its score
+  // comes with over_scored), innings 2 is still to come, and another game is left alone.
+  const allOut = [...playing, ball(3, 3, { wickets: 10 })];
+  const marked = voidPicks(picks, allOut);
+  expect(marked.map((item) => Boolean(item.void))).toEqual([false, true, false, false]);
+  expect(voidPicks(marked, allOut)).toBe(marked);
+
+  // The chase is won in over 1 of innings 2: its over 2 is void.
+  const chase = [
+    ball(1, 6, { runs: 4 }),
+    { ...ball(1, 1, { runs: 5 }), seq: 100, innings: 2 } satisfies Ball,
+  ];
+  expect(voidPicks([pick(2, 2)], chase)[0]?.void).toBe(true);
+  expect(voidPicks([], [])).toEqual([]);
 });
