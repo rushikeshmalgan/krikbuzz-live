@@ -1,22 +1,27 @@
 /* Theme. Keep all visual values here, including the inline SVG palette. */
 :root {
-  color-scheme: dark;
-  --background: #090e16;
-  --surface: #111925;
-  --raised: #192434;
-  --hairline: #1c2738;
-  --text: #f5f7fa;
-  --secondary: #94a3b8;
-  --accent: #d4f64a;
-  --ink: #0b1220;
-  --wicket: #fb7185;
+  /* Printed scorecard. Red marks live play, wickets and actions. */
+  color-scheme: light;
+  --canvas: #ebe6dc;
+  --background: #fffcf5;
+  --surface: #f9f3e7;
+  --raised: #ede6d9;
+  --hairline: #dad2c3;
+  --text: #211f1d;
+  --secondary: #615c55;
+  --accent: #b51e35;
+  --ink: #fffdf8;
+  --boundary: var(--text);
+  --wicket: var(--accent);
+  --control-edge: #8b8275;
+  --control-fill: #fffefa;
   --clear: transparent;
-  --live-tint: color-mix(in srgb, var(--accent) 10%, transparent);
-  --live-glow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  --live-tint: color-mix(in srgb, var(--accent) 9%, var(--background));
+  --live-glow: none;
   --flag-outline: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
   --divider: color-mix(in srgb, var(--secondary) 32%, transparent);
-  --unbowled: color-mix(in srgb, var(--secondary) 48%, transparent);
-  --banner-shadow: 0 4px 20px color-mix(in srgb, var(--background) 50%, transparent);
+  --unbowled: var(--control-edge);
+  --banner-shadow: 0 4px 20px color-mix(in srgb, var(--text) 16%, transparent);
 
   /* Type */
   --body-font: var(--font-inter), sans-serif;
@@ -33,7 +38,6 @@
   --size-wordmark: 23px;
   --size-compact-score: 26px;
   --size-score: 76px;
-  --size-placeholder: 2em;
   --weight-medium: 500;
   --weight-semibold: 600;
   --weight-live: 650;
@@ -89,6 +93,7 @@
   --radius-nav: 0 0 var(--radius-small) var(--radius-small);
   --rule-width: 1px;
   --rule: var(--rule-width) solid var(--hairline);
+  --control-border: var(--rule-width) solid var(--control-edge);
   --page-outline: 0 0 0 var(--rule-width) var(--hairline);
   --unbowled-border: 1.5px dashed var(--unbowled);
   --focus-ring: 2px solid var(--accent);
@@ -110,7 +115,6 @@
   --nav-indicator: 42px;
   --banner-width: 95%;
   --message-height: 65dvh;
-  --message-icon: 40px;
   --button-height: 44px;
   --skeleton-line-width: 50%;
   --skeleton-line-height: 20px;
@@ -120,6 +124,21 @@
   --skeleton-row-width: 88%;
   --pulse-duration: 1.2s;
   --pulse-opacity: 0.4;
+
+  /* Account, prediction and chat controls */
+  --sheet-shade: color-mix(in srgb, var(--text) 52%, transparent);
+  --sheet-height: 95dvh;
+  --sheet-radius: 20px;
+  --field-height: 48px;
+  --input-size: 16px;
+  --avatar-size: 32px;
+  --account-avatar: 24px;
+  --choice-height: 54px;
+  --rank-width: 14%;
+  --points-width: 18%;
+  --composer-max: 8em;
+  --notice-height: 1.5em;
+  --muted-action: var(--secondary);
 
   /* Flags */
   --flag-white: #fff;
@@ -134,24 +153,24 @@
   --stadium-fade:
     radial-gradient(ellipse 332px 120px at left bottom, var(--surface) 71%, transparent),
     linear-gradient(90deg, var(--surface) 53%, transparent 84%);
-  --sky-centre: #335579;
-  --sky-edge: #192a40;
-  --light-centre: #e2f4ff;
-  --light-halo: #8bbfff;
-  --light-beam: #cfe8ff;
-  --lamps: #e1f4ff;
-  --seat-light: #769aba;
-  --seat-shade: #496481;
-  --tower: #101b2c;
-  --tower-edge: #61809e;
-  --tower-brace: #354f6c;
-  --stands: #101c2c;
-  --rail: #40607e;
-  --upper-tier: #98b7c9;
-  --lower-tier: #91aec8;
-  --outfield: #192e34;
+  --sky-centre: #ffd8bc;
+  --sky-edge: #faebda;
+  --light-centre: var(--ink);
+  --light-halo: var(--ink);
+  --light-beam: var(--ink);
+  --lamps: #8f3c31;
+  --seat-light: #c1584a;
+  --seat-shade: #e1997f;
+  --tower: var(--surface);
+  --tower-edge: #925549;
+  --tower-brace: #b57161;
+  --stands: #f9d8c0;
+  --rail: #b04b40;
+  --upper-tier: var(--surface);
+  --lower-tier: var(--ink);
+  --outfield: #f6c7a9;
 
-  background: var(--background);
+  background: var(--canvas);
   color: var(--text);
   font: var(--size-body)/var(--leading-body) var(--body-font);
 }
@@ -176,6 +195,7 @@ nav {
 
 body {
   min-height: var(--page-height);
+  background: var(--background);
   padding-bottom: calc(var(--nav-height) + var(--space-xl) + var(--safe));
   box-shadow: var(--page-outline);
 }
@@ -230,10 +250,6 @@ header h1 {
 header svg {
   width: var(--brand-width);
   height: var(--brand-height);
-}
-
-header svg,
-.message svg {
   color: var(--accent);
 }
 
@@ -480,7 +496,7 @@ header svg,
 
 .strip [data-event],
 .tag {
-  background: var(--accent);
+  background: var(--boundary);
   color: var(--ink);
   font-weight: var(--weight-bold);
 }
@@ -618,15 +634,6 @@ nav a[aria-current]::before {
   gap: var(--space-md);
 }
 
-.message h1 {
-  font-size: var(--size-placeholder);
-}
-
-.message svg {
-  width: var(--message-icon);
-  height: var(--message-icon);
-}
-
 button {
   margin-top: var(--space-md);
   min-height: var(--button-height);
@@ -642,6 +649,395 @@ button {
 
 button:focus-visible {
   outline-color: var(--ink);
+}
+
+button:disabled {
+  cursor: default;
+  color: var(--muted-action);
+  background: var(--raised);
+}
+
+/* Account and bottom sheet */
+.live-actions,
+.account-button,
+.tab-heading,
+.sheet-heading,
+.picks li,
+.chat-meta,
+.composer-meta,
+.composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-lg);
+}
+
+.account-button,
+.auth-switch,
+.sheet-close {
+  padding: 0;
+  margin: 0;
+  color: var(--accent);
+  background: var(--clear);
+  font-weight: var(--weight-semibold);
+}
+
+.account-button {
+  min-width: var(--button-height);
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  font-size: var(--size-caption);
+  white-space: nowrap;
+}
+
+.account-button span,
+.chat-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-circle);
+  width: var(--account-avatar);
+  height: var(--account-avatar);
+  background: var(--raised);
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.account-button:focus-visible,
+.auth-switch:focus-visible,
+.sheet-close:focus-visible {
+  outline-color: var(--accent);
+  outline-offset: var(--rule-width);
+}
+
+.tab-heading {
+  padding: var(--space-xs) var(--gutter);
+  border-bottom: var(--rule);
+}
+
+.tab-heading h1,
+.sheet-heading h2 {
+  margin: 0;
+  font-size: var(--size-wordmark);
+  letter-spacing: var(--tracking-commentary);
+}
+
+.auth-sheet {
+  background: var(--surface);
+  color: var(--text);
+  width: 100%;
+  max-width: var(--page-width);
+  max-height: var(--sheet-height);
+  margin: auto auto 0;
+  padding: var(--space-xl) var(--gutter) calc(var(--safe) + var(--space-xl));
+  border: var(--rule);
+  border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
+  overscroll-behavior: contain;
+}
+
+.auth-sheet::backdrop {
+  background: var(--sheet-shade);
+}
+body:has(.auth-sheet[open]) {
+  overflow: hidden;
+}
+.sheet-close {
+  display: grid;
+  place-items: center;
+  width: var(--button-height);
+  color: var(--secondary);
+}
+.sheet-close svg {
+  width: var(--nav-icon);
+  height: var(--nav-icon);
+}
+.auth-sheet form,
+.auth-sheet label {
+  display: grid;
+  gap: var(--space-xl);
+}
+.auth-sheet form {
+  margin-block: var(--space-lg);
+}
+.auth-sheet label {
+  font-size: var(--size-caption);
+  font-weight: var(--weight-semibold);
+  gap: var(--space-sm);
+}
+.auth-sheet input,
+.chat-composer textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--field-height);
+  padding: var(--space-lg);
+  background: var(--control-fill);
+  color: var(--text);
+  border: var(--control-border);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-weight: normal;
+  font-size: var(--input-size);
+  caret-color: var(--accent);
+}
+::placeholder {
+  color: var(--secondary);
+}
+.auth-switch,
+.primary-action {
+  width: 100%;
+  margin-top: 0;
+}
+.primary-action {
+  min-height: var(--field-height);
+}
+.form-error,
+.composer-notice,
+.chat-count[data-over='true'] {
+  color: var(--wicket);
+  font-size: var(--size-caption);
+}
+
+/* Predict */
+.prediction,
+.picks,
+.rankings {
+  padding: var(--space-section) var(--gutter);
+  border-bottom: var(--rule);
+}
+.prediction {
+  background: var(--surface);
+}
+.next-team {
+  color: var(--accent);
+  font-size: var(--size-caption);
+  font-weight: var(--weight-semibold);
+}
+.prediction fieldset {
+  padding: 0;
+  margin: var(--space-xs) 0 var(--space-xl);
+  border: 0;
+  min-width: 0;
+}
+.prediction legend,
+.rankings h2,
+.picks h2 {
+  padding: 0;
+  font-size: var(--size-heading);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-commentary);
+}
+.buckets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-md);
+  margin-top: var(--space-xl);
+}
+.buckets label {
+  position: relative;
+}
+.buckets input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.buckets input:disabled {
+  cursor: default;
+}
+.buckets b {
+  display: grid;
+  place-items: center;
+  min-height: var(--choice-height);
+  border-radius: var(--radius-control);
+  border: var(--control-border);
+  background: var(--control-fill);
+  font-size: var(--size-compact-score);
+}
+.buckets input:focus-visible + b {
+  outline: var(--focus-ring);
+  outline-offset: var(--rule-width);
+}
+.buckets input:checked + b {
+  background: var(--live-tint);
+  color: var(--accent);
+  border-color: currentColor;
+}
+.points-guide,
+.muted,
+.chat-state,
+.load-error {
+  color: var(--secondary);
+  font-size: var(--size-caption);
+}
+.points-guide,
+.prediction .form-error,
+.saved-pick {
+  text-align: center;
+  margin-top: var(--space-lg);
+}
+.saved-pick,
+.earned,
+.you {
+  font-weight: var(--weight-semibold);
+  color: var(--accent);
+}
+.picks h2,
+.rankings h2 {
+  margin-bottom: var(--space-lg);
+}
+.picks li {
+  padding-block: var(--space-md);
+}
+.picks li + li {
+  border-top: var(--rule);
+}
+.rankings table {
+  table-layout: fixed;
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+.rankings th,
+.rankings td {
+  padding: var(--space-lg) var(--space-xs);
+  overflow-wrap: anywhere;
+}
+.rankings th:first-child {
+  width: var(--rank-width);
+}
+.rankings :is(th, td):nth-child(n + 3) {
+  width: var(--points-width);
+  text-align: right;
+}
+.rankings thead {
+  color: var(--secondary);
+  font-size: var(--size-label);
+}
+.rankings th {
+  font-weight: var(--weight-semibold);
+}
+.rankings tbody tr {
+  border-top: var(--rule);
+}
+.rankings b {
+  font-size: var(--size-heading);
+}
+.rankings tr[data-own='true'] {
+  background: var(--live-tint);
+}
+.rankings tr[data-own='true'] td:last-child {
+  color: var(--accent);
+}
+.you {
+  font-size: var(--size-label);
+}
+
+/* The log scrolls independently, keeping the composer above the bottom nav. */
+body:has(.chat-view) {
+  padding-bottom: 0;
+}
+.chat-view,
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.chat-view {
+  height: calc(var(--page-height) - var(--nav-height) - var(--safe));
+}
+.chat-panel,
+.chat-log {
+  flex: 1;
+}
+.chat-view .scorebar,
+.chat-view .tab-heading,
+.chat-composer {
+  flex-shrink: 0;
+}
+.chat-log {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--gutter);
+}
+.chat-state {
+  text-align: center;
+  padding-block: var(--space-section);
+}
+.chat-list li {
+  display: flex;
+  gap: var(--space-lg);
+  align-items: flex-start;
+  padding-block: var(--space-xl);
+}
+.chat-list li + li {
+  border-top: var(--rule);
+}
+.chat-avatar {
+  width: var(--avatar-size);
+  height: var(--avatar-size);
+}
+.chat-list [data-own='true'] .chat-avatar {
+  color: var(--ink);
+  background: var(--accent);
+}
+.chat-list [data-own='true'] strong {
+  color: var(--accent);
+}
+.chat-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-body p {
+  white-space: pre-wrap;
+  margin-top: var(--space-xs);
+}
+.chat-meta strong,
+.picks strong {
+  font-family: var(--body-font);
+  line-height: var(--leading-body);
+}
+.chat-meta time,
+.composer-meta {
+  font-size: var(--size-label);
+  color: var(--secondary);
+}
+.chat-meta time,
+.chat-count {
+  white-space: nowrap;
+}
+.chat-composer {
+  padding: var(--space-lg) var(--gutter) var(--space-sm);
+  border-top: var(--rule);
+  background: var(--surface);
+}
+.composer-row {
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+.chat-composer textarea {
+  resize: none;
+  field-sizing: content;
+  max-height: var(--composer-max);
+  flex: 1;
+}
+.chat-send {
+  margin: 0;
+  min-height: var(--field-height);
+  padding-inline: var(--space-xl);
+  white-space: nowrap;
+}
+.composer-meta {
+  min-height: var(--notice-height);
+  margin-top: var(--space-xs);
+}
+.chat-view .banner:not(:empty) {
+  bottom: auto;
+  top: var(--header-height);
 }
 
 .skeleton div {

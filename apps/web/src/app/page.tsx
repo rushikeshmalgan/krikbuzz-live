@@ -1,9 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useAccount } from './account';
+import { AuthSheet } from './auth-sheet';
+import { Chat, useChatCooldown } from './chat';
 import { initialFeed, reconnecting, subscribe } from './feed';
 import { Brand, TabIcon, TeamFlag } from './icons';
 import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from './match';
+import { usePickHistory } from './pick-history';
+import { Predict } from './predict';
 import { Stadium } from './stadium';
 
 const tabs = ['Live', 'Predict', 'Chat'] as const;
@@ -147,10 +152,14 @@ function Loading() {
 }
 
 export default function HomePage() {
+  const account = useAccount();
+  const { session, signIn } = account;
   const [tab, setTab] = useState<Tab>('Live');
   const [feed, setFeed] = useState(initialFeed);
   const [attempt, setAttempt] = useState(0);
   const { match, balls, banner, error } = feed;
+  const { picks, remember } = usePickHistory(session?.user.id, feed.scores);
+  const cooldown = useChatCooldown(session?.user.id);
   const live = tab === 'Live';
   const stopped = match?.status === 'stopped' && (balls.at(-1)?.seq ?? 0) <= match.lastSeq;
 
@@ -170,6 +179,22 @@ export default function HomePage() {
     setAttempt((value) => value + 1);
   }
 
+  const accountButton = session ? (
+    <button
+      type="button"
+      className="account-button"
+      onClick={account.signOut}
+      aria-label={`Sign out ${session.user.name}`}
+    >
+      <span aria-hidden="true">{Array.from(session.user.name)[0]?.toUpperCase()}</span>
+      Sign out
+    </button>
+  ) : (
+    <button type="button" className="account-button" onClick={signIn} aria-haspopup="dialog">
+      Sign in
+    </button>
+  );
+
   return (
     <>
       {live && (
@@ -178,12 +203,17 @@ export default function HomePage() {
             <Brand />
             Krikbuzz
           </h1>
-          {match && !error && banner !== reconnecting && (
-            <span className={stopped ? 'pill paused' : 'pill'}>{stopped ? 'Paused' : 'Live'}</span>
-          )}
+          <div className="live-actions">
+            {match && !error && banner !== reconnecting && (
+              <span className={stopped ? 'pill paused' : 'pill'}>
+                {stopped ? 'Paused' : 'Live'}
+              </span>
+            )}
+            {accountButton}
+          </div>
         </header>
       )}
-      <main>
+      <main className={tab === 'Chat' && match && !error ? 'chat-view' : undefined}>
         <div className="banner" role="status">
           {banner}
         </div>
@@ -205,11 +235,30 @@ export default function HomePage() {
                 </>
               )
             ) : (
-              <div className="message">
-                <TabIcon tab={tab} />
-                <h1>{tab}</h1>
-                <p>{tab === 'Predict' ? 'Predictions are' : 'Match chat is'} coming soon.</p>
-              </div>
+              <>
+                <div className="tab-heading">
+                  <h1>{tab}</h1>
+                  {accountButton}
+                </div>
+                {tab === 'Predict' ? (
+                  <Predict
+                    match={match}
+                    feed={feed}
+                    session={session}
+                    picks={picks}
+                    onPick={remember}
+                    onSignIn={signIn}
+                  />
+                ) : (
+                  <Chat
+                    cooldown={cooldown}
+                    session={session}
+                    onSignIn={signIn}
+                    incoming={feed.chat}
+                    connection={feed.connection}
+                  />
+                )}
+              </>
             )}
           </>
         )}
@@ -226,6 +275,7 @@ export default function HomePage() {
           </a>
         ))}
       </nav>
+      {account.open && <AuthSheet onClose={account.dismiss} onSignedIn={account.signedIn} />}
     </>
   );
 }
