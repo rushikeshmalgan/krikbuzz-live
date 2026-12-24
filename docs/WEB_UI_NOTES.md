@@ -2,7 +2,7 @@
 
 ## 1. Summary
 
-- The Next.js page at `/` follows match `demo` in a cream, ink and red scorecard layout capped at 480px.
+- The Next.js page at `/` follows match `demo` in a mobile layout capped at 480px with light and dark themes.
 - Live shows the score, chase, current over and newest-first commentary.
 - Fans can sign up, sign in and sign out. Guests can still follow the match, rankings and chat.
 - Predict offers the next unstarted over, personal results and a live leaderboard. Chat shows the latest 50 messages.
@@ -10,7 +10,9 @@
 
 ## 2. Change log
 
-- 2026-12-24 · `HEAD` · Switched to a light printed scorecard palette for daylight reading. Ink boundaries and red wickets make the two events easy to distinguish.
+- 2026-12-24 · `HEAD` · Added a dark stadium palette and a theme switch on every tab so fans can change the colours without interrupting play.
+- 2026-12-24 · `26ee6f5` · Separated production TypeScript inputs from Vitest tests after Vercel failed with TS2307. The workspace typecheck still covers tests.
+- 2026-12-24 · `8e8ff88` · Switched to a light printed scorecard palette for daylight reading. Ink boundaries and red wickets make the two events easy to distinguish.
 - 2026-12-24 · `3c10b23` · Added accounts, moderated chat, predictions and live rankings so fans can participate without losing the score.
 - 2026-12-23 · `9d2bede` · Verified the local server contract, corrected legal extras and finished overs, stopped permanent reconnect loops, added full jitter and centralised the theme for the next redesign.
 - 2026-12-23 · `b71a1fb` · Added this handover so the merge agent can check the web changes and replay dependencies.
@@ -24,7 +26,7 @@ A commit cannot store its own literal hash. Before the next edit, replace `HEAD`
 
 Paths relative to `apps/web/`.
 
-- `src/app/page.tsx` — Tabs, Live display, Retry and shared account, feed, chat cooldown and pick history.
+- `src/app/page.tsx` — Tabs, theme switch, Live display, Retry and shared account, feed, chat cooldown and pick history.
 - `src/app/api.ts` — JSON requests, Bearer header, timeout, 401 notification and structured errors.
 - `src/app/account.ts` — Restore, save and clear the session and open the sheet on 401.
 - `src/app/auth-sheet.tsx` — Modal signup and login forms, validation, focus and cancellation.
@@ -41,8 +43,8 @@ Paths relative to `apps/web/`.
 - `src/app/predictions.test.ts` — Over boundaries, opening extras, points and result retention tests.
 - `src/app/feed.test.ts` — Mocked socket events, cycle binding, recovery, close codes, jitter and cleanup.
 - `src/app/match.test.ts` — Chase, extras, over slots, duplicates and cycle tests.
-- `src/app/layout.tsx` — Metadata, local fonts and global stylesheet import.
-- `src/app/globals.css` — Edit the first `:root` block for the paper, ink, cricket-ball red, stadium, control colours, typography, spacing, sizes and radii.
+- `src/app/layout.tsx` — Metadata, local fonts, global stylesheet and the script that selects the theme before first paint.
+- `src/app/globals.css` — Edit the first `:root` block for both palettes, stadium colours, typography, spacing, sizes and radii. Each `light-dark()` pair lists day first.
 - `src/app/icons.tsx` — Inline SVG brand, tab icons and India/Australia flags.
 - `src/app/stadium.tsx` — Replaces `src/app/stadium.svg`. The inline scoreboard illustration inherits theme variables.
 - `src/app/fonts/barlow-condensed-600.woff2` — Semibold numbers.
@@ -50,6 +52,8 @@ Paths relative to `apps/web/`.
 - `src/app/fonts/barlow-condensed-OFL.txt` — Barlow font licence.
 - `src/app/fonts/inter.woff2` — Variable Inter for interface text.
 - `src/app/fonts/inter-OFL.txt` — Inter font licence.
+- `next.config.ts` — Selects the build TypeScript config for production and keeps the default for development.
+- `tsconfig.build.json` — Inherits the web compiler options and excludes the test files matched by Vitest.
 - `vitest.config.mts` — Removed `passWithNoTests` so missing tests fail the run.
 
 ## 4. Data flow
@@ -133,7 +137,11 @@ There is no personal predictions GET. Keep the last ten accepted picks per fan i
 
 No packages added. The app uses React, TypeScript and plain CSS. Next loads Inter and Barlow Condensed (600/700) from local WOFF2 files. The icons, flags and stadium are local SVGs.
 
+At page load, use `krikbuzz.theme` in localStorage if it is `light` or `dark`. Otherwise read the device preference. The moon or sun button updates the root `data-theme` and saves the preference on this browser. If storage is blocked, the choice lasts until reload.
+
 Set `NEXT_PUBLIC_API_URL` (API base) and `NEXT_PUBLIC_WS_URL` (socket URL ending in `/ws`) before dev or build. The client adds `/ws` for a root socket path. Use `apps/web/.env.local` locally.
+
+Vercel uses the Next.js preset with root `apps/web`. The preview for `8e8ff88` and production build for `07c1643` compiled, then failed resolving `vitest` in five test files. Vitest is a root dev dependency. Keep production type checking enabled and run the workspace typecheck with root dev dependencies installed.
 
 ## 8. How to verify
 
@@ -148,6 +156,9 @@ npm run build -w @krikbuzz/web
 ```
 
 Expect 34 tests across five files, clean type and lint checks, and a successful production build with `/` prerendered.
+After pushing `web-ui`, check the Vercel preview for that exact commit. Production tracks `main` and requires the fix to be merged.
+
+In a fresh browser profile, check that the first load matches the device theme. Toggle with Enter, switch tabs, open the sign-in sheet and reload. The selected theme should remain. Changing themes while composing a message or selecting a prediction should preserve that input.
 
 For the backend, use a checkout containing the chat routes at `ab73fdb` or the merged tree. Use a fresh local PostgreSQL database, generated development credentials and a local web origin allowed by CORS. See `apps/server/src/config.ts` for required variables. With a private ignored server environment configured, run these scripts from that root.
 
@@ -163,6 +174,7 @@ Sign up, send a chat message and verify a second browser sees it once. Choose a 
 
 **Local results (24 December 2026)**
 
+- Verified dark and light device preferences, keyboard toggling, persistence, blocked storage, draft and prediction retention, and a live chase in Chromium. Checked the signed-in header at widths from 320px to 480px and the centred layout at 1280px.
 - The light palette gives main text on paper 16.0:1 contrast. Red text on the selected tint measures 5.5:1 and control edges against the cream surface measure 3.4:1.
 - Checked the new colours on Live during a chase, the auth sheet, selected and disabled prediction controls, the highlighted ranking and Chat. No horizontal overflow at 390px or 1280px.
 - Ran the production app against unmodified server `ab73fdb` with disposable PostgreSQL and Chromium at 390px and 1280px. Verified guest access, keyboard controls, signup, login, sign-out, reload, denied storage and 401 recovery.

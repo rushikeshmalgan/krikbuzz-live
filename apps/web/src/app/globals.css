@@ -1,27 +1,28 @@
 /* Theme. Keep all visual values here, including the inline SVG palette. */
 :root {
-  /* Printed scorecard. Red marks live play, wickets and actions. */
+  /* Printed scorecard by day, floodlit outfield by night. */
   color-scheme: light;
-  --canvas: #ebe6dc;
-  --background: #fffcf5;
-  --surface: #f9f3e7;
-  --raised: #ede6d9;
-  --hairline: #dad2c3;
-  --text: #211f1d;
-  --secondary: #615c55;
-  --accent: #b51e35;
-  --ink: #fffdf8;
+  --canvas: light-dark(#ebe6dc, #06100e);
+  --background: light-dark(#fffcf5, #0b1916);
+  --surface: light-dark(#f9f3e7, #10231f);
+  --raised: light-dark(#ede6d9, #203832);
+  --hairline: light-dark(#dad2c3, #29403a);
+  --text: light-dark(#211f1d, #fff9eb);
+  --secondary: light-dark(#615c55, #afc1ba);
+  --accent: light-dark(#b51e35, #ffca68);
+  --ink: light-dark(#fffdf8, #101c18);
   --boundary: var(--text);
-  --wicket: var(--accent);
-  --control-edge: #8b8275;
-  --control-fill: #fffefa;
+  --wicket: light-dark(var(--accent), #ff8585);
+  --control-edge: light-dark(#8b8275, #6e9085);
+  --control-fill: light-dark(#fffefa, #152e28);
+  --shade: light-dark(var(--text), #000);
   --clear: transparent;
   --live-tint: color-mix(in srgb, var(--accent) 9%, var(--background));
   --live-glow: none;
   --flag-outline: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
   --divider: color-mix(in srgb, var(--secondary) 32%, transparent);
   --unbowled: var(--control-edge);
-  --banner-shadow: 0 4px 20px color-mix(in srgb, var(--text) 16%, transparent);
+  --banner-shadow: 0 4px 20px color-mix(in srgb, var(--shade) 16%, transparent);
 
   /* Type */
   --body-font: var(--font-inter), sans-serif;
@@ -112,6 +113,7 @@
   --marker-width: 3px;
   --position-width: 40px;
   --nav-icon: 24px;
+  --theme-icon: 20px;
   --nav-indicator: 42px;
   --banner-width: 95%;
   --message-height: 65dvh;
@@ -126,7 +128,7 @@
   --pulse-opacity: 0.4;
 
   /* Account, prediction and chat controls */
-  --sheet-shade: color-mix(in srgb, var(--text) 52%, transparent);
+  --sheet-shade: color-mix(in srgb, var(--shade) 52%, transparent);
   --sheet-height: 95dvh;
   --sheet-radius: 20px;
   --field-height: 48px;
@@ -153,26 +155,30 @@
   --stadium-fade:
     radial-gradient(ellipse 332px 120px at left bottom, var(--surface) 71%, transparent),
     linear-gradient(90deg, var(--surface) 53%, transparent 84%);
-  --sky-centre: #ffd8bc;
-  --sky-edge: #faebda;
-  --light-centre: var(--ink);
-  --light-halo: var(--ink);
-  --light-beam: var(--ink);
-  --lamps: #8f3c31;
-  --seat-light: #c1584a;
-  --seat-shade: #e1997f;
+  --sky-centre: light-dark(#ffd8bc, #34574f);
+  --sky-edge: light-dark(#faebda, #16312c);
+  --light-centre: light-dark(var(--ink), #fff9da);
+  --light-halo: light-dark(var(--ink), #ffcd78);
+  --light-beam: light-dark(var(--ink), #ffe4ae);
+  --lamps: light-dark(#8f3c31, #fffbe2);
+  --seat-light: light-dark(#c1584a, #8ca69c);
+  --seat-shade: light-dark(#e1997f, #46675e);
   --tower: var(--surface);
-  --tower-edge: #925549;
-  --tower-brace: #b57161;
-  --stands: #f9d8c0;
-  --rail: #b04b40;
-  --upper-tier: var(--surface);
-  --lower-tier: var(--ink);
-  --outfield: #f6c7a9;
+  --tower-edge: light-dark(#925549, #91a79c);
+  --tower-brace: light-dark(#b57161, #627d74);
+  --stands: light-dark(#f9d8c0, #0a1716);
+  --rail: light-dark(#b04b40, #406359);
+  --upper-tier: light-dark(var(--surface), #c1d3c8);
+  --lower-tier: light-dark(var(--ink), #a7bdb1);
+  --outfield: light-dark(#f6c7a9, #194735);
 
   background: var(--canvas);
   color: var(--text);
   font: var(--size-body)/var(--leading-body) var(--body-font);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 * {
@@ -247,7 +253,7 @@ header h1 {
   transform: skew(var(--wordmark-skew));
 }
 
-header svg {
+header h1 svg {
   width: var(--brand-width);
   height: var(--brand-height);
   color: var(--accent);
@@ -674,12 +680,44 @@ button:disabled {
 
 .account-button,
 .auth-switch,
+.theme-toggle,
 .sheet-close {
   padding: 0;
   margin: 0;
   color: var(--accent);
   background: var(--clear);
   font-weight: var(--weight-semibold);
+}
+
+.live-actions {
+  gap: var(--space-xs);
+}
+
+.theme-toggle {
+  display: grid;
+  place-items: center;
+  width: var(--button-height);
+  border-radius: var(--radius-circle);
+}
+
+.theme-toggle:hover {
+  background: var(--live-tint);
+}
+
+.theme-toggle svg {
+  display: block;
+  width: var(--theme-icon);
+  height: var(--theme-icon);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root[data-theme='dark'] .to-dark,
+:root:not([data-theme='dark']) .to-light {
+  display: none;
 }
 
 .account-button {
@@ -704,10 +742,24 @@ button:disabled {
 }
 
 .account-button:focus-visible,
+.theme-toggle:focus-visible,
 .auth-switch:focus-visible,
 .sheet-close:focus-visible {
   outline-color: var(--accent);
   outline-offset: var(--rule-width);
+}
+
+/* Leave space for the wider Paused and Sign out labels. */
+@media (max-width: 410px) {
+  header .account-button span {
+    display: none;
+  }
+}
+
+@media (max-width: 370px) {
+  header h1 svg {
+    display: none;
+  }
 }
 
 .tab-heading {

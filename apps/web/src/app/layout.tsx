@@ -21,9 +21,22 @@ export const metadata: Metadata = {
   description: 'Real-time cricket match centre',
 };
 
+// Resolve the palette before first paint, including when storage is blocked.
+const themeScript = `(() => {
+  let mode;
+  try { mode = localStorage.getItem('krikbuzz.theme'); } catch {}
+  if (mode !== 'light' && mode !== 'dark') {
+    mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  document.documentElement.dataset.theme = mode;
+})();`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${barlow.variable}`}>
+    <html lang="en" className={`${inter.variable} ${barlow.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body>{children}</body>
     </html>
   );
