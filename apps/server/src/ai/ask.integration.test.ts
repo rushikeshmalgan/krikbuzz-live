@@ -111,12 +111,18 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
     });
 
     it('in a break, says so: the server gives Ask the configured break lengths', async () => {
-      // 'tiny' has 1 over an innings: six balls end innings 1, and the innings break begins.
+      // 'tiny' has 1 over an innings: six dots end innings 1, and the innings break begins.
+      // (Scripted: a random wide or no-ball would leave the over unfinished.)
       await pool.query(
         `INSERT INTO matches (id, team_a, team_b, status, cycle, last_seq, overs_per_innings, state)
          VALUES ('tiny', 'India', 'Australia', 'live', 1, 0, 1, '{}')`,
       );
-      const simulator = createSimulator({ pool, matchId: 'tiny', intervalMs: 2500 });
+      const simulator = createSimulator({
+        pool,
+        matchId: 'tiny',
+        intervalMs: 2500,
+        chooseOutcome: () => ({ kind: 'runs', runs: 0 }),
+      });
       for (let i = 0; i < 6; i += 1) {
         await simulator.tick();
       }
