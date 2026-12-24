@@ -14,6 +14,37 @@ import { Stadium } from './stadium';
 const tabs = ['Live', 'Predict', 'Chat'] as const;
 type Tab = (typeof tabs)[number];
 
+function ThemeToggle() {
+  function toggle() {
+    const root = document.documentElement;
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try {
+      localStorage.setItem('krikbuzz.theme', next);
+    } catch {
+      // The selection still applies to this page.
+    }
+  }
+
+  return (
+    <button type="button" className="theme-toggle" onClick={toggle}>
+      <span className="to-dark" title="Switch to dark mode">
+        <span className="sr-only">Switch to dark mode</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2Z" />
+        </svg>
+      </span>
+      <span className="to-light" title="Switch to light mode">
+        <span className="sr-only">Switch to light mode</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5" />
+        </svg>
+      </span>
+    </button>
+  );
+}
+
 function Score({ match, balls, compact }: { match: Match; balls: Ball[]; compact: boolean }) {
   const last = balls.at(-1);
   if (!last) return <p className="waiting">Waiting for the first ball</p>;
@@ -197,7 +228,7 @@ export default function HomePage() {
 
   return (
     <>
-      {live && (
+      {(live || !match || error) && (
         <header>
           <h1>
             <Brand />
@@ -209,6 +240,7 @@ export default function HomePage() {
                 {stopped ? 'Paused' : 'Live'}
               </span>
             )}
+            <ThemeToggle />
             {accountButton}
           </div>
         </header>
@@ -238,7 +270,10 @@ export default function HomePage() {
               <>
                 <div className="tab-heading">
                   <h1>{tab}</h1>
-                  {accountButton}
+                  <div className="live-actions">
+                    <ThemeToggle />
+                    {accountButton}
+                  </div>
                 </div>
                 {tab === 'Predict' ? (
                   <Predict
