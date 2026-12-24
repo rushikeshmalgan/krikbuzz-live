@@ -290,7 +290,6 @@ export default function HomePage() {
                     session={session}
                     onSignIn={signIn}
                     incoming={feed.chat}
-                    connection={feed.connection}
                   />
                 )}
               </>
