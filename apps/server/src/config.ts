@@ -28,6 +28,9 @@ export interface Config {
   llm: LlmConfig | null;
   // AI commentary calls allowed per UTC day (ai/budget.ts); 0 keeps every ball on its template.
   llmDailyBudget: number;
+  // LLM chat checks allowed per UTC day (chat/llm-moderator.ts), counted apart from commentary;
+  // 0 leaves chat to the word list alone.
+  llmModerationDailyBudget: number;
 }
 
 // Thrown when the environment is invalid. The message names each bad variable
@@ -97,6 +100,7 @@ const envSchema = z
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),
     LLM_DAILY_BUDGET: z.coerce.number().int().min(0).default(300),
+    LLM_MODERATION_DAILY_BUDGET: z.coerce.number().int().min(0).default(300),
   })
   .superRefine((env, ctx) => {
     // The key alone is not enough to call an LLM: we also need to know which one.
@@ -164,5 +168,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     },
     llm,
     llmDailyBudget: parsed.LLM_DAILY_BUDGET,
+    llmModerationDailyBudget: parsed.LLM_MODERATION_DAILY_BUDGET,
   };
 }

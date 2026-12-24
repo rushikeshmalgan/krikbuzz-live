@@ -1,6 +1,7 @@
 // POST /api/auth/signup and POST /api/auth/login (API_SPEC FR-AUTH-01, 02, 05).
 import { Router } from 'express';
 import type { Pool } from 'pg';
+import { containsBlockedWord } from '../chat/word-list.js';
 import { AppError } from '../http/errors.js';
 import { parseBody } from '../http/validate.js';
 import { createSlidingWindowLimiter } from '../rate-limit/limiter.js';
@@ -40,6 +41,12 @@ export function createAuthRouter({
 
   router.post('/signup', limitByIp, async (req, res) => {
     const input = parseBody(signupSchema, req.body);
+    // Every fan sees a name (chat, leaderboard), so it gets the chat's word list. After the
+    // body's own rules, before any query: a refused name costs no bcrypt hash. Login never
+    // checks it, so a fan whose name a newer list refuses can still sign in.
+    if (containsBlockedWord(input.name)) {
+      throw new AppError(422, 'NAME_BLOCKED', 'That name isn’t allowed. Please pick another.');
+    }
     const user = await createFan(pool, input);
     res.status(201).json(authResponse(user, jwtSecret));
   });

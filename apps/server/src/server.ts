@@ -7,6 +7,7 @@ import { createCommentator } from './ai/commentary.js';
 import { loadFacts } from './ai/facts.js';
 import { createProvider, type LlmProvider } from './ai/provider.js';
 import { createApp } from './app.js';
+import { createLlmModerator } from './chat/llm-moderator.js';
 import { createModerator, type Moderator } from './chat/moderation.js';
 import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
@@ -42,20 +43,32 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
 }
 
 export interface ServerOptions {
-  // Chat moderation. Default: the word list alone. T-013 (Thursday) passes the LLM moderator
-  // in here as createModerator({ llm }); tests pass a fake.
-  moderator?: Moderator;
-  // The LLM behind AI commentary and Ask. Default: the one LLM_PROVIDER, LLM_MODEL and
-  // LLM_API_KEY configure, or none without a key (null: both features use their fallbacks).
-  // Tests pass a fake.
+  // The LLM behind AI commentary, Ask and the chat check. Default: the one LLM_PROVIDER,
+  // LLM_MODEL and LLM_API_KEY configure, or none without a key (null: every AI feature uses
+  // its fallback). Tests pass a fake.
   llm?: LlmProvider | null;
+  // Chat moderation. Default: defaultModerator below. Tests pass a fake.
+  moderator?: Moderator;
+}
+
+// The word list, then, when an LLM is configured, the LLM check (chat/llm-moderator.ts) with
+// its own daily budget. Without an LLM, the word list alone.
+function defaultModerator(llm: LlmProvider | null, config: Config): Moderator {
+  if (llm === null) {
+    return createModerator();
+  }
+  const budget = createDailyBudget({ limit: config.llmModerationDailyBudget });
+  return createModerator({ llm: createLlmModerator({ provider: llm, budget }) });
 }
 
 // Starts one HTTP server that serves both Express routes and the WebSocket upgrade
 // at /ws on the same port.
 export function startServer(
   config: Config,
-  { moderator = createModerator(), llm = createProvider(config.llm) }: ServerOptions = {},
+  {
+    llm = createProvider(config.llm),
+    moderator = defaultModerator(llm, config),
+  }: ServerOptions = {},
 ): Promise<RunningServer> {
   // The pool connects lazily: no database connection is made until the first query.
   const pool = createPool(config.databaseUrl);

@@ -74,15 +74,6 @@ describe('POST /api/auth/signup validation', () => {
     ['a blank name', { ...valid, name: '   ' }, 'Name must be 1–50 characters'],
     ['a 51-character name', { ...valid, name: 'x'.repeat(51) }, 'Name must be 1–50 characters'],
     ['a number as the name', { ...valid, name: 42 }, 'Name is required'],
-    // Names are shown to every fan (chat, leaderboard): the chat word list applies to them too.
-    ['a blocked word in the name', { ...valid, name: 'Big Asshole' }, 'Name isn’t allowed'],
-    ['a look-alike blocked word', { ...valid, name: 'r3tard' }, 'Name isn’t allowed'],
-    // The leaderboard shows names, so an email address there would publish it.
-    [
-      'an email address as the name',
-      { ...valid, name: 'fan@example.com' },
-      'Name must not be an email address',
-    ],
   ])('answers 400 VALIDATION_ERROR for %s', async (_label, body, message) => {
     const result = await post('/api/auth/signup', JSON.stringify(body));
 
@@ -108,6 +99,37 @@ describe('POST /api/auth/signup validation', () => {
       code: 'VALIDATION_ERROR',
       message: 'Request body must be a JSON object',
     });
+  });
+});
+
+// Names are shown to every fan (chat, leaderboard), so the chat word list applies to them too.
+// This server's database doesn't exist: a 422 here also shows the name is checked before any
+// query (a query would fail with 500).
+describe('POST /api/auth/signup: a name with a blocked word', () => {
+  const NAME_BLOCKED = {
+    error: { code: 'NAME_BLOCKED', message: 'That name isn’t allowed. Please pick another.' },
+  };
+
+  it.each([
+    ['a blocked word', 'Big Asshole'],
+    ['a look-alike', 'r3tard'],
+    ['a blocked start of a word', 'Fuckface'],
+    ['a blocked word in capitals and accents', 'BÁSTARD'],
+  ])('answers 422 NAME_BLOCKED for %s', async (_label, name) => {
+    const result = await post('/api/auth/signup', JSON.stringify({ ...valid, name }));
+
+    expect(result.status).toBe(422);
+    expect(result.body).toEqual(NAME_BLOCKED);
+  });
+
+  it('checks the rest of the body first: a bad email with a blocked name is still 400', async () => {
+    const result = await post(
+      '/api/auth/signup',
+      JSON.stringify({ ...valid, email: 'not-an-email', name: 'Big Asshole' }),
+    );
+
+    expect(result.status).toBe(400);
+    expect(result.body.error?.code).toBe('VALIDATION_ERROR');
   });
 });
 

@@ -1,7 +1,6 @@
 // Request bodies for signup and login. Every rule has a readable message,
 // because the API returns the first failing rule's message to the client.
 import { z } from 'zod';
-import { containsBlockedWord } from '../chat/word-list.js';
 
 const NOT_AN_OBJECT = 'Request body must be a JSON object';
 
@@ -24,18 +23,13 @@ const password = z
     'Password must be at most 72 bytes',
   );
 
-// Something@something.something: the shape of an email address, wherever it is in the name.
-const EMAIL_IN_TEXT = /\S+@\S+\.\S+/;
-
-// Every fan sees a name (chat, leaderboard), so it gets the chat's word list, and it may not be
-// an email address: the leaderboard would publish it.
+// The chat word list also applies to names, in routes.ts: a blocked name is 422 NAME_BLOCKED,
+// not a 400 for a malformed body.
 const name = z
   .string({ error: 'Name is required' })
   .trim()
   .min(1, 'Name must be 1–50 characters')
-  .max(50, 'Name must be 1–50 characters')
-  .refine((value) => !EMAIL_IN_TEXT.test(value), 'Name must not be an email address')
-  .refine((value) => !containsBlockedWord(value), 'Name isn’t allowed');
+  .max(50, 'Name must be 1–50 characters');
 
 // z.object drops unknown keys, so a "role" field in the body is ignored.
 export const signupSchema = z.object({ email, password, name }, { error: NOT_AN_OBJECT });

@@ -10,7 +10,7 @@
 ```json
 { "error": { "code": "VALIDATION_ERROR", "message": "Password must be at least 8 characters" } }
 ```
-Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_BLOCKED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only the status 422 for moderated chat (the code names are ours: `MESSAGE_BLOCKED` since 23 Dec); the other status codes are ours (ASSUMPTION: standard HTTP meanings).
+Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_BLOCKED / NAME_BLOCKED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only the status 422 for moderated chat (the code names are ours: `MESSAGE_BLOCKED` since 23 Dec); the other status codes are ours (ASSUMPTION: standard HTTP meanings).
 
 **Match status values:** `"live" | "stopped" | "upcoming" | "innings_break"` in the matches list, the simulate response and the `match_status` message. The database keeps only `live` or `stopped` (the admin's switch); a live match in a break shows the break instead (24 Dec, "Breaks" below).
 
@@ -27,8 +27,9 @@ Success: 200 `{"status":"ok"}`. Exactly this body.
 Auth: none
 Request: `{ "email": string, "password": string (≥8), "name": string (1–50) }`
 Success: 201 `{ "token": "...", "user": { "id", "email", "name", "role" } }` (ASSUMPTION: 201; the brief gives the body, not the status code)
-Validation (ours): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409. Since 24 Dec, `name` (shown to every fan in chat and on the leaderboard) gets the chat word list, look-alikes included ("Name isn’t allowed"), and may not be an email address ("Name must not be an email address"); both are 400 VALIDATION_ERROR, the same shape as every other rule.
-Errors: 400 VALIDATION_ERROR, 409 EMAIL_TAKEN, 429 RATE_LIMITED
+Validation (ours): `email` and `name` are trimmed first; `email` at most 254 characters; `password` at most 72 **bytes** in UTF-8 (bcrypt ignores anything beyond, so longer passwords are refused, not truncated). Emails are compared case-insensitively, so a different case is still 409.
+Name moderation (ours, 24 Dec): `name` is shown to every fan (chat, leaderboard), so it gets the chat word list, look-alikes included. A blocked name is **422 NAME_BLOCKED** ("That name isn’t allowed. Please pick another."), checked after the 400 rules and before any query; nothing is stored. Names in any script, with accents or emoji, pass. Login never checks the name, so a fan whose name a later word list refuses can still sign in.
+Errors: 400 VALIDATION_ERROR, 422 NAME_BLOCKED, 409 EMAIL_TAKEN, 429 RATE_LIMITED
 Rate limit: see "Auth rate limit" below.
 
 ### POST /api/auth/login  **[contract]**  (FR-AUTH-02, brief M1)
@@ -168,7 +169,10 @@ Errors (ours, 23 Dec), checked in this order:
 
 Side effects: insert into chat_messages, then broadcast `type: "chat"` to the match's fans. A blocked message is neither stored nor broadcast.
 Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), a sliding window in the server's memory. Every attempt that passes the body check counts, including one that moderation then blocks or whose match doesn't exist. An attempt refused with 429 doesn't count, so waiting `Retry-After` seconds is always enough.
-Moderation: a word list now (`chat/word-list.ts`). T-013 adds an LLM check after it, with a 3 s timeout; if the LLM is slow or down, the word list's answer stands.
+Moderation (24 Dec), after the rate limit:
+1. The word list (`chat/word-list.ts`). A hit is final (422), and the LLM is never asked.
+2. When an LLM is configured, the LLM check (`chat/llm-moderator.ts`): the same provider as AI commentary and Ask, asked for one word, ALLOW or BLOCK, within 3 s. A timeout, a failure, any other answer or a used-up daily budget (`LLM_MODERATION_DAILY_BUDGET`, default 300 checks per UTC day, apart from commentary's) means the word list's answer stands: the message is allowed. Logs carry only the error type and code, never the text.
+3. Then the message is stored and broadcast.
 
 ### GET /api/matches/:id/chat?limit=50  (ours, 23 Dec: for the chat panel)
 Auth: none.

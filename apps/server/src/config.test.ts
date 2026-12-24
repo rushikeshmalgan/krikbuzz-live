@@ -44,6 +44,7 @@ describe('loadConfig', () => {
       simulator: { enabled: true, intervalMs: 2500, preMatchMs: 20_000, inningsBreakMs: 10_000 },
       llm: null,
       llmDailyBudget: 300,
+      llmModerationDailyBudget: 300,
     });
   });
 
@@ -103,6 +104,8 @@ describe('loadConfig', () => {
     ['LLM_DAILY_BUDGET', '-1'],
     ['LLM_DAILY_BUDGET', 'ten'],
     ['LLM_DAILY_BUDGET', '2.5'],
+    ['LLM_MODERATION_DAILY_BUDGET', '-1'],
+    ['LLM_MODERATION_DAILY_BUDGET', 'ten'],
   ])('rejects an invalid %s (%s)', (name, value) => {
     expect(configErrorFor(withEnv({ [name]: value }))).toContain(name);
   });
@@ -143,6 +146,18 @@ describe('LLM settings', () => {
     expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '50' })).llmDailyBudget).toBe(50);
     // 0 keeps every ball on its template line, even with a key.
     expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '0' })).llmDailyBudget).toBe(0);
+  });
+
+  it('reads LLM_MODERATION_DAILY_BUDGET (LLM chat checks per day) apart from commentary; the default is 300', () => {
+    expect(loadConfig(validEnv).llmModerationDailyBudget).toBe(300);
+    const config = loadConfig(
+      withEnv({ LLM_MODERATION_DAILY_BUDGET: '40', LLM_DAILY_BUDGET: '7' }),
+    );
+    expect([config.llmModerationDailyBudget, config.llmDailyBudget]).toEqual([40, 7]);
+    // 0: the word list alone decides, even with a key.
+    expect(loadConfig(withEnv({ LLM_MODERATION_DAILY_BUDGET: '0' })).llmModerationDailyBudget).toBe(
+      0,
+    );
   });
 });
 

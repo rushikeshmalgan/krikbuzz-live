@@ -1,10 +1,12 @@
 // POST and GET /api/matches/:id/chat and the WebSocket "chat" message, through the real
 // server (startServer) on the local test database in TEST_DATABASE_URL. Moderation is a fake
-// that blocks any text containing BLOCKME, so these tests don't depend on the word list.
+// that blocks any text containing BLOCKME, so these tests don't depend on the word list; the
+// last group uses the real chain (word list, then the LLM check) with a fake LLM provider.
 // Without TEST_DATABASE_URL these tests are reported as skipped.
 import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { LlmError } from '../ai/provider.js';
 import { signAccessToken } from '../auth/tokens.js';
 import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
@@ -337,6 +339,74 @@ describe.skipIf(testUrl === undefined || testUrl === '')('chat (TEST_DATABASE_UR
 
     it('answers 404 for an unknown match', async () => {
       expect(await get('', 'nope')).toEqual({ status: 404, body: MATCH_NOT_FOUND });
+    });
+  });
+
+  // As server.ts builds it in production: no fake moderator, but a fake LLM provider (the one
+  // AI commentary and Ask would use too). The word list runs first, then the LLM check.
+  describe('the LLM check, as server.ts wires it', () => {
+    async function serveWithLlm(answer: (text: string) => Promise<string>): Promise<string[]> {
+      const asked: string[] = [];
+      await server.close();
+      // afterEach closes this one.
+      server = await startServer(config, {
+        llm: {
+          complete(request) {
+            asked.push(request.user);
+            return answer(request.user);
+          },
+        },
+      });
+      return asked;
+    }
+
+    it('blocks what the LLM calls abuse after the word list passed it: 422, not stored, not sent', async () => {
+      const asked = await serveWithLlm((text) =>
+        Promise.resolve(text.includes('find you') ? 'BLOCK' : 'ALLOW'),
+      );
+      const demoFan = await watch('demo');
+
+      const blocked = await post(fan, { text: 'I know where you live and I will find you' });
+      const allowed = await postMessage(fan, 'What a catch!');
+
+      expect(blocked).toEqual({ status: 422, retryAfter: null, body: BLOCKED });
+      expect(await storedTexts()).toEqual(['What a catch!']);
+      await vi.waitFor(() => expect(demoFan).toHaveLength(1));
+      expect(demoFan).toEqual([{ type: 'chat', ...allowed }]);
+      expect(asked).toEqual(['I know where you live and I will find you', 'What a catch!']);
+    });
+
+    it('never asks the LLM about a word-list word', async () => {
+      const asked = await serveWithLlm(() => Promise.resolve('ALLOW'));
+
+      expect((await post(fan, { text: 'you bastard' })).status).toBe(422);
+      expect(asked).toEqual([]);
+      expect(await storedTexts()).toEqual([]);
+    });
+
+    it('lets the word list decide when the LLM answers something else or fails: stored and sent', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const answers = [
+        () => Promise.resolve('Sure, that looks fine to me.'),
+        () => Promise.reject(new LlmError('HTTP_503', 'The LLM answered HTTP 503')),
+      ];
+      await serveWithLlm(() => (answers.shift() ?? (() => Promise.resolve('ALLOW')))());
+      const demoFan = await watch('demo');
+
+      const first = await postMessage(fan, 'Bring on the spinners');
+      const second = await postMessage(fan, 'Six more needed');
+
+      expect(await storedTexts()).toEqual(['Bring on the spinners', 'Six more needed']);
+      await vi.waitFor(() => expect(demoFan).toHaveLength(2));
+      expect(demoFan).toEqual([
+        { type: 'chat', ...first },
+        { type: 'chat', ...second },
+      ]);
+      expect(errors.mock.calls.map((call) => String(call[0]))).toEqual([
+        'Moderation fell back to the word list: LlmError MALFORMED',
+        'Moderation fell back to the word list: LlmError HTTP_503',
+      ]);
+      errors.mockRestore();
     });
   });
 });

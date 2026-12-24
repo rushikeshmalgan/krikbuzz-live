@@ -1,5 +1,6 @@
 // Chat moderation (FR-CHAT-03) behind one interface, so the route never knows which check ran.
-// Now: the word list alone. T-013 (Thursday) adds an LLM moderator: createModerator({ llm }).
+// The word list first, then, when an LLM is configured, the LLM check (llm-moderator.ts);
+// server.ts builds the chain. Without an LLM, the word list alone.
 import { errorLabel } from '../log.js';
 import { containsBlockedWord } from './word-list.js';
 

@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from '../server.js';
 import { TEST_ENV } from '../testing/env.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
 import { verifyAccessToken } from './tokens.js';
+import { createFan } from './users.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
 
@@ -132,9 +133,55 @@ describe.skipIf(testUrl === undefined || testUrl === '')('auth routes (TEST_DATA
 
       expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
     });
+
+    it('answers 422 NAME_BLOCKED for a name with a blocked word, and stores nothing', async () => {
+      const result = await post('/api/auth/signup', { ...asha, name: 'Big Asshole' });
+
+      expect(result.status).toBe(422);
+      expect(result.body.error?.code).toBe('NAME_BLOCKED');
+      const { rows } = await pool.query<{ n: number }>('SELECT count(*)::int AS n FROM users');
+      expect(rows[0]?.n).toBe(0);
+    });
+
+    it('accepts names in any script, with accents and emoji: the word list knows only its words', async () => {
+      const names = ['José Ñúñez', 'राहुल शर्मा', '李雷', 'Ахмед', '🏏 Cricket Fan', 'Dickson Assam'];
+      for (const [i, name] of names.entries()) {
+        const result = await post('/api/auth/signup', {
+          ...asha,
+          email: `fan${i}@example.com`,
+          name,
+        });
+
+        expect([result.status, result.body.user?.name]).toEqual([201, name]);
+      }
+    });
+
+    // The API never shows anyone else's email field; a fan may still choose to be called by one.
+    it('accepts a name shaped like an email', async () => {
+      const result = await post('/api/auth/signup', { ...asha, name: 'asha@example.com' });
+
+      expect(result.status).toBe(201);
+      expect(result.body.user?.name).toBe('asha@example.com');
+    });
   });
 
   describe('POST /api/auth/login', () => {
+    it('still logs in a fan whose name the word list now refuses (stored before the check)', async () => {
+      await createFan(pool, {
+        email: 'old@example.com',
+        password: 'correct-horse',
+        name: 'Big Asshole',
+      });
+
+      const result = await post('/api/auth/login', {
+        email: 'old@example.com',
+        password: 'correct-horse',
+      });
+
+      expect(result.status).toBe(200);
+      expect(result.body.user?.name).toBe('Big Asshole');
+    });
+
     it('logs in a user whose hash was made at cost 12 (e.g. the admin seeded earlier)', async () => {
       const oldHash = await bcrypt.hash(asha.password, 12);
       await pool.query(
