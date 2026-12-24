@@ -64,7 +64,10 @@ export function createApp({
     '/api/auth',
     createAuthRouter({ pool, jwtSecret: config.jwtSecret, rateLimitMax: config.authRateLimitMax }),
   );
-  app.use('/api/matches', createMatchesRouter({ pool, jwtSecret: config.jwtSecret }));
+  app.use(
+    '/api/matches',
+    createMatchesRouter({ pool, jwtSecret: config.jwtSecret, breaks: config.simulator }),
+  );
   app.use('/api/matches', createPredictionsRouter({ pool, jwtSecret: config.jwtSecret }));
   app.use('/api/matches', createChatRouter({ pool, jwtSecret: config.jwtSecret, hub, moderator }));
   app.use('/api/matches', createAskRouter({ jwtSecret: config.jwtSecret, asker }));

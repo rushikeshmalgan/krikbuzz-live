@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
 import { applySimulateAction } from '../matches/queries.js';
+import { NO_BREAKS } from '../sim/breaks.js';
 import type { Outcome } from '../sim/engine.js';
 import { createSimulator, type BallEvent, type Simulator } from '../sim/simulator.js';
 import { waitUntilBlocked } from '../testing/locks.js';
@@ -208,7 +209,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('scoring (TEST_DATABASE
 
     it('a reset abandons the cycle: its predictions stay void; the new cycle scores only its own', async () => {
       await predict(ASHA, 1, 1, '0-5'); // cycle 1
-      await applySimulateAction(pool, 'demo', 'reset');
+      await applySimulateAction(pool, 'demo', 'reset', NO_BREAKS);
       await predict(ASHA, 1, 1, '6-10'); // cycle 2: the same over again
 
       await bowl(Array<Outcome>(6).fill(dot)); // cycle 2, over 1: 0 runs
@@ -467,7 +468,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('scoring (TEST_DATABASE
     it('claims nothing when the guard refuses the ball: a match stopped before the last ball keeps its over open', async () => {
       await predict(ASHA, 1, 1, '0-5');
       await bowl(Array<Outcome>(5).fill(dot));
-      await applySimulateAction(pool, 'demo', 'stop');
+      await applySimulateAction(pool, 'demo', 'stop', NO_BREAKS);
 
       const [last] = await bowl([dot]);
 

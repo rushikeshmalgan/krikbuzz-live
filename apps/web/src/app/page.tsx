@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useAccount } from './account';
 import { AuthSheet } from './auth-sheet';
+import { breakNotice } from './break-notice';
 import { Chat, useChatCooldown } from './chat';
 import { initialFeed, reconnecting, subscribe } from './feed';
 import { Brand, TabIcon, TeamFlag } from './icons';
@@ -13,6 +14,22 @@ import { Stadium } from './stadium';
 
 const tabs = ['Live', 'Predict', 'Chat'] as const;
 type Tab = (typeof tabs)[number];
+
+// The time, once a second while `active` (a break's countdown); null until the first tick.
+function useNow(active: boolean) {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [active]);
+  return active ? now : null;
+}
 
 function ThemeToggle() {
   function toggle() {
@@ -193,6 +210,8 @@ export default function HomePage() {
   const cooldown = useChatCooldown(session?.user.id);
   const live = tab === 'Live';
   const stopped = match?.status === 'stopped' && (balls.at(-1)?.seq ?? 0) <= match.lastSeq;
+  const now = useNow(Boolean(match?.resumesAt));
+  const notice = match && !error && now !== null ? breakNotice(match, balls, now) : null;
 
   useEffect(() => subscribe(setFeed), [attempt]);
   useEffect(() => {
@@ -249,6 +268,12 @@ export default function HomePage() {
         <div className="banner" role="status">
           {banner}
         </div>
+        {!banner && notice && (
+          // role=timer: read on request, not announced every second.
+          <div className="banner" role="timer">
+            {notice}
+          </div>
+        )}
         {error ? (
           <div className="message">
             <p role="alert">{error}</p>

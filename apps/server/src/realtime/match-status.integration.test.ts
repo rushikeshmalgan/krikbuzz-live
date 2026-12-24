@@ -1,0 +1,105 @@
+// The WebSocket match_status message around a break, through the real server (startServer,
+// wired as in production) on the local test database in TEST_DATABASE_URL. Without
+// TEST_DATABASE_URL these tests are reported as skipped.
+import type { Pool } from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+import { loadConfig } from '../config.js';
+import { runMigrations } from '../db/migrate.js';
+import { createPool } from '../db/pool.js';
+import { startServer, type RunningServer } from '../server.js';
+import type { BallEvent } from '../sim/simulator.js';
+import { TEST_ENV } from '../testing/env.js';
+import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
+
+const testUrl = process.env.TEST_DATABASE_URL;
+
+type Message = { type: string } & Record<string, unknown>;
+
+describe.skipIf(testUrl === undefined || testUrl === '')('match_status (TEST_DATABASE_URL)', () => {
+  let pool: Pool;
+  let running: RunningServer | undefined;
+  const sockets: WebSocket[] = [];
+
+  beforeAll(async () => {
+    assertSafeTestDatabaseUrl(testUrl ?? '', process.env.DATABASE_URL);
+    pool = createPool(testUrl ?? '');
+    await resetTestDatabase(pool);
+    await runMigrations(pool);
+  });
+
+  beforeEach(async () => {
+    await pool.query('TRUNCATE balls, scored_overs, predictions, chat_messages, matches CASCADE');
+    // One over an innings, so an innings ends within a few balls.
+    await pool.query(
+      `INSERT INTO matches (id, team_a, team_b, status, cycle, last_seq, overs_per_innings, state)
+         VALUES ('demo', 'India', 'Australia', 'live', 1, 0, 1, '{}')`,
+    );
+  });
+
+  afterEach(async () => {
+    for (const ws of sockets.splice(0)) {
+      ws.terminate();
+    }
+    await running?.close();
+    running = undefined;
+    vi.useRealTimers();
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  it('a break starts after its ball (and the over_scored); play resuming is sent just before the next ball', async () => {
+    // The loop is on so startServer wires the broadcasts as in production; the test stops it
+    // and bowls with tick(). Only Date is faked, so the test moves the clock past the break.
+    const config = loadConfig({
+      ...TEST_ENV,
+      SIM_ENABLED: 'true',
+      SIM_INTERVAL_MS: '3000',
+      INNINGS_BREAK_MS: '10000',
+    });
+    const server = await startServer({ ...config, databaseUrl: testUrl ?? '', port: 0 });
+    running = server;
+    const { simulator } = server;
+    if (simulator === null) throw new Error('expected a simulator with SIM_ENABLED=true');
+    await simulator.stop();
+
+    const messages: Message[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?matchId=demo`);
+    sockets.push(ws);
+    ws.on('message', (data) => {
+      if (!Buffer.isBuffer(data)) throw new Error('expected a Buffer (ws binaryType "nodebuffer")');
+      messages.push(JSON.parse(data.toString('utf8')) as Message);
+    });
+    await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-24T14:00:00.000Z'));
+    // The server's simulator picks outcomes at random: bowl until innings 1 ends.
+    let last: BallEvent | null = null;
+    for (let i = 0; i < 40 && last?.inningsComplete !== true; i += 1) {
+      last = await simulator.tick();
+    }
+    if (last === null) throw new Error('no ball');
+    await vi.waitFor(() => expect(messages.some((m) => m.type === 'match_status')).toBe(true));
+
+    vi.setSystemTime(new Date('2026-12-24T14:00:09.999Z'));
+    expect(await simulator.tick()).toBeNull(); // still the break
+    vi.setSystemTime(new Date('2026-12-24T14:00:10.000Z'));
+    const resumed = await simulator.tick();
+    await vi.waitFor(() =>
+      expect(messages.some((m) => m.type === 'ball' && m.seq === resumed?.ball.seq)).toBe(true),
+    );
+
+    const lastSeq = last.ball.seq;
+    const types = messages.filter((m) => m.type !== 'leaderboard').map((m) => m.type);
+    const endsAt = messages.findIndex((m) => m.type === 'ball' && m.seq === lastSeq);
+    expect(types.slice(-4)).toEqual(['over_scored', 'match_status', 'match_status', 'ball']);
+    expect(messages.slice(endsAt + 1).filter((m) => m.type === 'match_status')).toEqual([
+      { type: 'match_status', status: 'innings_break', resumesAt: '2026-12-24T14:00:10.000Z' },
+      { type: 'match_status', status: 'live', resumesAt: null },
+    ]);
+    expect(messages.at(-1)).toMatchObject({ type: 'ball', seq: lastSeq + 1, innings: 2 });
+  });
+});

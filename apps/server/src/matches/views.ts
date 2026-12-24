@@ -1,5 +1,6 @@
 // Database rows -> API objects (API_SPEC "Ball object" and the GET /api/matches entry).
 // The REST feed and the WebSocket both use toBall, so the two can never differ.
+import { breakAt, type Breaks, type BreakStatus } from '../sim/breaks.js';
 import { parseState } from '../sim/engine.js';
 import { formatOvers, legalBallsInInnings, runRate } from '../sim/score.js';
 
@@ -96,15 +97,23 @@ export interface MatchRow {
   cycle: number;
   last_seq: string;
   state: unknown;
+  // When the match's last ball was bowled; null before its first. A break is timed from it.
+  last_ball_at: Date | null;
 }
 
-export const MATCH_COLUMNS = 'id, team_a, team_b, status, cycle, last_seq, state';
+// Also valid in UPDATE matches ... RETURNING: the subquery reads the row's last ball.
+export const MATCH_COLUMNS =
+  'id, team_a, team_b, status, cycle, last_seq, state, ' +
+  '(SELECT created_at FROM balls WHERE balls.match_id = matches.id AND balls.seq = matches.last_seq) AS last_ball_at';
 
 export interface MatchSummary {
   id: string;
   teamA: string;
   teamB: string;
-  status: 'live' | 'stopped';
+  // The database keeps live or stopped; a live match in a break shows the break instead.
+  status: 'live' | 'stopped' | BreakStatus;
+  // During a break: when the next ball is due (ISO 8601 UTC). Otherwise null.
+  resumesAt: string | null;
   cycle: number;
   innings: 1 | 2;
   battingTeam: string;
@@ -114,14 +123,17 @@ export interface MatchSummary {
 }
 
 // innings, battingTeam and score describe the innings the next delivery belongs to,
-// read from the simulator state saved with the last ball.
-export function toMatchSummary(row: MatchRow): MatchSummary {
+// read from the simulator state saved with the last ball. A stopped match shows stopped,
+// break or not.
+export function toMatchSummary(row: MatchRow, breaks: Breaks, now = new Date()): MatchSummary {
   const state = parseState(row.state);
+  const pause = row.status === 'live' ? breakAt(row.state, row.last_ball_at, breaks, now) : null;
   return {
     id: row.id,
     teamA: row.team_a,
     teamB: row.team_b,
-    status: row.status,
+    status: pause?.status ?? row.status,
+    resumesAt: pause?.resumesAt.toISOString() ?? null,
     cycle: row.cycle,
     innings: state.innings,
     battingTeam: state.innings === 1 ? row.team_a : row.team_b,

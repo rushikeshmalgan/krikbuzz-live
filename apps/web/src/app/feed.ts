@@ -1,6 +1,6 @@
 import { api, type Leader } from './api';
 import { mergeMessages, type ChatMessage } from './chat-messages';
-import { appendBalls, type Ball, type Match } from './match';
+import { appendBalls, matchStatuses, type Ball, type Match } from './match';
 import { buckets, type ScoredOver } from './predictions';
 
 export type FeedState = {
@@ -29,7 +29,8 @@ type Frame =
   | { type: 'commentary'; seq: number; text: string; source: 'ai' }
   | ({ type: 'chat' } & ChatMessage)
   | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
-  | { type: 'leaderboard'; leaderboard: Leader[] };
+  | { type: 'leaderboard'; leaderboard: Leader[] }
+  | { type: 'match_status'; status: Match['status']; resumesAt: string | null };
 
 async function initialDeliveries(signal: AbortSignal) {
   const { balls } = await api<{ balls: Ball[] }>('/api/matches/demo/balls?since=0', {
@@ -119,6 +120,13 @@ export function subscribe(onChange: (state: FeedState) => void) {
       }
       if (frame?.type === 'leaderboard' && Array.isArray(frame.leaderboard)) {
         update({ leaderboard: frame.leaderboard });
+        return;
+      }
+      if (frame?.type === 'match_status') {
+        // A break starts (after its ball) or ends (just before the next ball).
+        if (!state.match || !matchStatuses.includes(frame.status)) return;
+        const resumesAt = typeof frame.resumesAt === 'string' ? frame.resumesAt : null;
+        update({ match: { ...state.match, status: frame.status, resumesAt } });
         return;
       }
       if (frame?.type === 'over_scored') {

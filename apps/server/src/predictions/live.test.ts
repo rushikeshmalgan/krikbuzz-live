@@ -40,7 +40,15 @@ const ball: Ball = {
 };
 
 function event(overScored: BallEvent['overScored']): BallEvent {
-  return { ball, overComplete: true, inningsComplete: false, matchComplete: false, overScored };
+  return {
+    ball,
+    overComplete: true,
+    inningsComplete: false,
+    matchComplete: false,
+    overScored,
+    breakAfter: null,
+    resumed: false,
+  };
 }
 
 function setup(pool: Pool) {

@@ -15,6 +15,10 @@ const DEFAULT_DURATION_S = 30;
 const MAX_DURATION_S = 3600;
 // Each client pings this often (one ping at a time) for the clock estimate.
 const PING_EVERY_MS = 2000;
+// The longest wait for every client's first ball. Longer than the longest break between balls
+// (PRE_MATCH_MS, 20 s by default) plus a ball interval, so a test that starts in a break still
+// waits for its first ball instead of measuring clients that haven't joined the room yet.
+export const DEFAULT_JOIN_TIMEOUT_MS = 30_000;
 
 export interface LoadOptions {
   // A ws:// or wss:// URL with the query, e.g. wss://host/ws?matchId=demo
@@ -101,6 +105,9 @@ export interface LoadReport {
   connectFailures: { client: number; error: string }[];
   closedEarly: { client: number; detail: string }[];
   maxDelayLimitMs: number;
+  // The longest time between two measured balls (their createdAt, on the server's clock): a
+  // break shows here. A break is never a missed ball: seqs stay consecutive across it.
+  longestGap: { fromSeq: number; toSeq: number; ms: number } | null;
   passed: boolean;
 }
 
@@ -261,6 +268,19 @@ export function analyse(
     client.closedEarly === undefined ? [] : [{ client: client.id, detail: client.closedEarly }],
   );
   const withoutSentAt = receipts.length - timed.length;
+  const createdAt = new Map(receipts.map((receipt) => [receipt.seq, receipt.createdAt]));
+  let longestGap: LoadReport['longestGap'] = null;
+  for (const seq of seqs.slice(1)) {
+    const from = createdAt.get(seq - 1);
+    const to = createdAt.get(seq);
+    if (
+      from !== undefined &&
+      to !== undefined &&
+      (longestGap === null || to - from > longestGap.ms)
+    ) {
+      longestGap = { fromSeq: seq - 1, toSeq: seq, ms: to - from };
+    }
+  }
   const delay = clock === null ? null : stats(timed.map((r) => total(r, clock.offsetMs)));
 
   return {
@@ -277,6 +297,7 @@ export function analyse(
     connectFailures,
     closedEarly,
     maxDelayLimitMs,
+    longestGap,
     passed:
       connectFailures.length === 0 &&
       closedEarly.length === 0 &&
@@ -328,6 +349,12 @@ export function formatReport(report: LoadReport): string[] {
       ? 'Balls: none in the measured window'
       : `Balls: ${report.balls.length} (seq ${first.seq} to ${last.seq})`,
   );
+  if (report.longestGap !== null) {
+    const { fromSeq, toSeq, ms: gapMs } = report.longestGap;
+    lines.push(
+      `Longest gap between balls: ${(gapMs / 1000).toFixed(1)} s (seq ${fromSeq} to ${toSeq})`,
+    );
+  }
   if (report.clock !== null) {
     const { offsetMs, minRttMs, fastestBallMs } = report.clock;
     // "0 ms behind" reads like a fault: an offset that rounds to 0 ms is in step.
@@ -430,7 +457,7 @@ export async function runLoadTest(
   progress: (line: string) => void = () => undefined,
 ): Promise<LoadReport> {
   const { url, clients: count, durationMs } = options;
-  const joinTimeoutMs = options.joinTimeoutMs ?? 15_000;
+  const joinTimeoutMs = options.joinTimeoutMs ?? DEFAULT_JOIN_TIMEOUT_MS;
   const graceMs = options.graceMs ?? 2000;
   const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
 

@@ -159,6 +159,22 @@ it('handles live chat and rankings without moving the ball cursor', async () => 
   stop();
 });
 
+it('applies match_status to the match: a break with resumesAt, then live again', async () => {
+  const { state, stop } = await start();
+  const socket = sockets[0]!;
+  socket.onopen!();
+  const resumesAt = '2026-12-24T14:00:10.000Z';
+
+  socket.emit({ type: 'match_status', status: 'innings_break', resumesAt });
+  expect(state().match).toMatchObject({ status: 'innings_break', resumesAt });
+  socket.emit({ type: 'match_status', status: 'sideways', resumesAt });
+  expect(state().match).toMatchObject({ status: 'innings_break', resumesAt });
+  socket.emit({ type: 'match_status', status: 'live', resumesAt: null });
+  expect(state().match).toMatchObject({ status: 'live', resumesAt: null });
+  expect(state().balls).toEqual([ball(1)]);
+  stop();
+});
+
 it('attaches over results to the closing ball cycle', async () => {
   const { state, stop } = await start();
   const socket = sockets[0]!;

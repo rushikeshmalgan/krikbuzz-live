@@ -2,7 +2,7 @@
 
 > Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, it is copied here exactly.
 
-> **Status (v3, 22 Dec; T-005, template commentary, the WebSocket hub and `sentAt` built 23 Dec; AI commentary and Ask built 24 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
+> **Status (v3, 22 Dec; T-005, template commentary, the WebSocket hub and `sentAt` built 23 Dec; AI commentary and Ask built 24 Dec; breaks and `match_status` 24 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
 
 **Base:** `https://<backend-host>`. JSON everywhere. Auth: `Authorization: Bearer <jwt>`.
 
@@ -12,7 +12,10 @@
 ```
 Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_BLOCKED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only the status 422 for moderated chat (the code names are ours: `MESSAGE_BLOCKED` since 23 Dec); the other status codes are ours (ASSUMPTION: standard HTTP meanings).
 
-**Match status values:** `"live" | "stopped"`, the same in the database, the matches list and the simulate response.
+**Match status values:** `"live" | "stopped" | "upcoming" | "innings_break"` in the matches list, the simulate response and the `match_status` message. The database keeps only `live` or `stopped` (the admin's switch); a live match in a break shows the break instead (24 Dec, "Breaks" below).
+
+**Breaks (24 Dec, ours):** after a cycle's result, the new cycle's first ball comes `PRE_MATCH_MS` later (default 20 000); after innings 1, innings 2's first ball comes `INNINGS_BREAK_MS` later (default 10 000). Meanwhile the status is `"upcoming"` or `"innings_break"`, with `resumesAt`, and predictions for the coming overs are open (the next innings' over 1 included). The ball interval in play is unchanged. A seed or `/simulate reset` starts at once, with no break.
+- **RISK:** the brief asks for "at least one ball every 3 seconds". A break is 10 to 20 s without a ball, about 30 s in every 3-minute cycle. Both variables set to `0` turn the breaks off.
 
 ---
 
@@ -45,7 +48,7 @@ Success: 200, a JSON **array** of matches. The brief says "list of matches" with
 [
   {
     "id": "demo", "teamA": "India", "teamB": "Australia",
-    "status": "live", "cycle": 3, "innings": 1, "battingTeam": "India",
+    "status": "live", "resumesAt": null, "cycle": 3, "innings": 1, "battingTeam": "India",
     "score": { "runs": 27, "wickets": 1, "overs": "2.4", "runRate": 10.13 },
     "target": null, "lastSeq": 1042
   }
@@ -54,6 +57,7 @@ Success: 200, a JSON **array** of matches. The brief says "list of matches" with
 - `innings`, `battingTeam` and `score` describe the innings in progress: the one the next delivery belongs to. Right after an innings ends they show the next innings at 0/0.
 - `target`: in innings 2, the runs needed to win (first-innings total + 1); in innings 1, `null`.
 - `score.runRate`: see the Ball object rules below.
+- `status` and `resumesAt` (24 Dec): during a break, `"upcoming"` (the new cycle hasn't started; `cycle` is already the new one, at 0/0) or `"innings_break"` (`innings` 2 at 0/0, `target` set), and `resumesAt` is when the next ball is due: the last ball's `createdAt` plus the break (ISO 8601 UTC). Otherwise `"live"` or `"stopped"`, and `resumesAt` is `null`. A stopped match shows `"stopped"`, break or not.
 
 ### GET /api/matches/:id/balls?since=<seq>  **[contract]**  (FR-FEED-01, brief M2)
 Auth: none
@@ -101,6 +105,7 @@ Server → client messages:
 - `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }` (sent to the match's fans once the message is stored: the same object as the POST's `message`; never for a blocked message)
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
 - `{ "type": "leaderboard", "leaderboard": [ ... ] }` (ours, T-010): sent after each `over_scored`, with the same entries as `GET /api/matches/:id/leaderboard`. It needs one more query, so it follows a moment later; if that query fails, it is not sent and fans keep the previous leaderboard.
+- `{ "type": "match_status", "status": "upcoming" | "innings_break" | "live", "resumesAt": "2026-12-24T14:00:20.000Z" | null }` (ours, 24 Dec): a break starts, sent after the ball that ends innings 1 or the match (after its `over_scored`); and play resumes (`"live"`, `null`), sent just before the first ball after the break. The status and `resumesAt` are those of `GET /api/matches`. Not sent on connect: a fan who joins during a break reads it from `GET /api/matches`, and one who reconnects during a break gets only the balls it missed.
 
 Replay on connect (missed balls since `since`, then live):
 1. Subscribe the socket to the match room in buffering mode **before** reading the backlog; live events that arrive meanwhile are buffered.
@@ -184,8 +189,9 @@ Details (ours, built 24 Dec):
 ### POST /api/matches/:id/simulate  **[contract: path, admin only]**  (FR-SIM-05)
 Auth: admin only (401 without a valid token, 403 for fans)
 Request (ours: the brief leaves the body open): `{ "action": "start" | "stop" | "reset" }`. ASSUMPTION: the body is optional and defaults to `start`, so an admin call with no body succeeds.
-- `start`: status `live`; the simulator carries on from where it stopped.
+- `start`: status `live` (or the break, if one is still on); the simulator carries on from where it stopped.
 - `stop`: status `stopped`; no new balls until `start` or `reset`.
+- A `reset` during a break takes effect when that break would have ended: the simulator sleeps until then (the response already shows `live`).
 - `reset`: starts a new cycle from innings 1, over 1, with status `live`. Sequence numbers are never reset, earlier predictions keep their original cycle, and predictions for overs not completed in the abandoned cycle stay unscored (void). Retention runs as at a natural new cycle (balls older than the previous cycle are deleted).
 
 Success: 200 `{ "match": <the same object as one entry of GET /api/matches> }`

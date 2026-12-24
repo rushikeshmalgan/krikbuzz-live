@@ -96,6 +96,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
               teamA: 'India',
               teamB: 'Australia',
               status: 'live',
+              resumesAt: null,
               cycle: 1,
               innings: 1,
               battingTeam: 'India',
@@ -104,6 +105,93 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
               lastSeq: 0,
             },
           ],
+        });
+      });
+
+      // The server runs with the default breaks: PRE_MATCH_MS 20 s, INNINGS_BREAK_MS 10 s.
+      async function lastBallAt(): Promise<number> {
+        const { rows } = await pool.query<{ created_at: Date }>(
+          "SELECT created_at FROM balls WHERE match_id = 'demo' ORDER BY seq DESC LIMIT 1",
+        );
+        return rows[0]?.created_at.getTime() ?? Number.NaN;
+      }
+
+      async function demo(): Promise<MatchSummary> {
+        const [match] = (await call('GET', '/api/matches')).body as MatchSummary[];
+        if (match === undefined) throw new Error('no match');
+        return match;
+      }
+
+      it('after innings 1: innings_break, resumesAt = its last ball + INNINGS_BREAK_MS, the target set', async () => {
+        await bowl(Array<Outcome>(29).fill(dot).concat(four)); // 5 overs: 4 runs
+
+        expect(await demo()).toMatchObject({
+          status: 'innings_break',
+          resumesAt: new Date((await lastBallAt()) + 10_000).toISOString(),
+          innings: 2,
+          battingTeam: 'Australia',
+          score: { runs: 0, wickets: 0, overs: '0.0', runRate: null },
+          target: 5,
+        });
+      });
+
+      it("after a cycle's result: upcoming, resumesAt = the result + PRE_MATCH_MS, the new cycle at 0/0", async () => {
+        await bowl(Array<Outcome>(60).fill(dot)); // both innings: 0 runs, so innings 2 falls short
+
+        expect(await demo()).toMatchObject({
+          status: 'upcoming',
+          resumesAt: new Date((await lastBallAt()) + 20_000).toISOString(),
+          cycle: 2,
+          innings: 1,
+          score: { runs: 0, wickets: 0, overs: '0.0', runRate: null },
+          target: null,
+        });
+      });
+
+      it('once the break is over (or play has begun): live, resumesAt null', async () => {
+        await bowl(Array<Outcome>(30).fill(dot));
+        await pool.query("UPDATE balls SET created_at = created_at - interval '11 seconds'");
+
+        expect(await demo()).toMatchObject({ status: 'live', resumesAt: null, innings: 2 });
+
+        await bowl([dot]);
+        expect(await demo()).toMatchObject({ status: 'live', resumesAt: null });
+      });
+
+      it('a stopped match shows stopped, even during a break; start brings the break back', async () => {
+        await bowl(Array<Outcome>(30).fill(dot));
+
+        const stopped = await call('POST', '/api/matches/demo/simulate', {
+          token: admin,
+          body: { action: 'stop' },
+        });
+        const started = await call('POST', '/api/matches/demo/simulate', {
+          token: admin,
+          body: { action: 'start' },
+        });
+
+        expect((stopped.body as { match: MatchSummary }).match).toMatchObject({
+          status: 'stopped',
+          resumesAt: null,
+        });
+        expect((started.body as { match: MatchSummary }).match).toMatchObject({
+          status: 'innings_break',
+          resumesAt: new Date((await lastBallAt()) + 10_000).toISOString(),
+        });
+      });
+
+      it('/simulate reset during a break: a new cycle, live at once (no break)', async () => {
+        await bowl(Array<Outcome>(60).fill(dot));
+
+        const reset = await call('POST', '/api/matches/demo/simulate', {
+          token: admin,
+          body: { action: 'reset' },
+        });
+
+        expect((reset.body as { match: MatchSummary }).match).toMatchObject({
+          status: 'live',
+          resumesAt: null,
+          cycle: 3,
         });
       });
 
@@ -267,7 +355,10 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       }
 
       it('balls appear for match demo with no client connected; close() stops the loop', async () => {
-        const own = await startServer({ ...config, simulator: { enabled: true, intervalMs: 20 } });
+        const own = await startServer({
+          ...config,
+          simulator: { ...config.simulator, enabled: true, intervalMs: 20 },
+        });
         try {
           expect(own.simulator).not.toBeNull();
           const deadline = Date.now() + 3000;

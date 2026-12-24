@@ -80,7 +80,11 @@ describe('toBall (API_SPEC Ball object, same in REST and WebSocket)', () => {
 });
 
 describe('toMatchSummary (one entry of GET /api/matches)', () => {
-  const match = (state: SimState | Record<string, never>): MatchRow => ({
+  const breaks = { preMatchMs: 20_000, inningsBreakMs: 10_000 };
+  const match = (
+    state: SimState | Record<string, never>,
+    extra: Partial<MatchRow> = {},
+  ): MatchRow => ({
     id: 'demo',
     team_a: 'India',
     team_b: 'Australia',
@@ -88,14 +92,17 @@ describe('toMatchSummary (one entry of GET /api/matches)', () => {
     cycle: 3,
     last_seq: '1042',
     state,
+    last_ball_at: null,
+    ...extra,
   });
 
   it('a new cycle ({} in the database) is innings 1 at 0/0, no run rate, no target', () => {
-    expect(toMatchSummary(match({}))).toEqual({
+    expect(toMatchSummary(match({}), breaks)).toEqual({
       id: 'demo',
       teamA: 'India',
       teamB: 'Australia',
       status: 'live',
+      resumesAt: null,
       cycle: 3,
       innings: 1,
       battingTeam: 'India',
@@ -108,7 +115,7 @@ describe('toMatchSummary (one entry of GET /api/matches)', () => {
   it('mid-innings: the score of the innings in progress', () => {
     const state = { ...initialState(), over: 3, legalBallsInOver: 4, runs: 27, wickets: 1 };
 
-    expect(toMatchSummary(match(state)).score).toEqual({
+    expect(toMatchSummary(match(state), breaks).score).toEqual({
       runs: 27,
       wickets: 1,
       overs: '2.4',
@@ -119,10 +126,31 @@ describe('toMatchSummary (one entry of GET /api/matches)', () => {
   it('innings 2: Australia bats and the target is the first-innings total + 1', () => {
     const state = { ...initialState(), innings: 2 as const, firstInningsRuns: 45 };
 
-    expect(toMatchSummary(match(state))).toMatchObject({
+    expect(toMatchSummary(match(state), breaks)).toMatchObject({
       innings: 2,
       battingTeam: 'Australia',
       target: 46,
     });
+  });
+
+  it('in the innings break: innings_break, with resumesAt 10 s after the last ball', () => {
+    const state = { ...initialState(), innings: 2 as const, firstInningsRuns: 45 };
+    const lastBall = new Date('2026-12-24T14:00:00.000Z');
+    const now = new Date('2026-12-24T14:00:04.000Z');
+
+    expect(toMatchSummary(match(state, { last_ball_at: lastBall }), breaks, now)).toMatchObject({
+      status: 'innings_break',
+      resumesAt: '2026-12-24T14:00:10.000Z',
+      innings: 2,
+      target: 46,
+    });
+  });
+
+  it('a stopped match shows stopped, even in a break', () => {
+    const lastBall = new Date('2026-12-24T14:00:00.000Z');
+    const now = new Date('2026-12-24T14:00:04.000Z');
+    const row = match(initialState(), { status: 'stopped', last_ball_at: lastBall });
+
+    expect(toMatchSummary(row, breaks, now)).toMatchObject({ status: 'stopped', resumesAt: null });
   });
 });

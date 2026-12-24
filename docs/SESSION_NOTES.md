@@ -1,7 +1,7 @@
 # Session notes
 
 **Date:** Thu 24 Dec 2026
-**Current task:** AI commentary on every ball while fans watch (FR-AI-01), commit "feat: AI commentary on every ball while fans watch" (see "AI commentary on every ball (24 Dec)"). Before it: the single-ball over in one round trip `4bdead1`, pushed and verified live (see "Single-ball over in one round trip (24 Dec)"). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Current task:** breaks between play (FR-SIM-06), commit "feat: pre-match and innings breaks" (see "Breaks between play (24 Dec)"). Before it: AI commentary on every ball while fans watch (FR-AI-01) `6d41ea9`, pushed (see "AI commentary on every ball (24 Dec)"). Before that: the single-ball over in one round trip `4bdead1`, pushed and verified live (see "Single-ball over in one round trip (24 Dec)"). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
 **Next exact action (you):**
 1. Done (24 Dec, by 09:38 IST): your local server is stopped, and `SIM_ENABLED=false` is in your `.env`, so it no longer writes balls to production. What it had caused is in "Live results (24 Dec, after the AI deploy)".
 2. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
@@ -636,6 +636,25 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
 - The AI test files: 118 passed, three runs in a row.
 - This commit's fresh-clone check and live run come after the commit, so they are in my report (`docs/OVERNIGHT.local.md`), not here.
 
+## Breaks between play (24 Dec)
+
+Your request: a pre-match break after a cycle's result (`PRE_MATCH_MS`, default 20000) and an innings break after innings 1 (`INNINGS_BREAK_MS`, default 10000), shown as `upcoming` / `innings_break` with `resumesAt` and a `match_status` message, predictions open, a web countdown, and a load test that doesn't count a break as missed balls.
+
+**Built:**
+- `src/sim/breaks.ts` (pure): `breakAfterBall` (the break a ball starts) and `breakAt` (the break a match is in, from its saved state and its last ball's `created_at`). No new column, no migration: see DB_SCHEMA "Match state" and ARCHITECTURE row 32.
+- `src/sim/simulator.ts`: `tick()` bowls nothing before the break ends; the loop sleeps until `resumesAt` (then the usual interval); the locked read finds a break it didn't start (a restart, the other instance in a deploy). `BallEvent` has `breakAfter` and `resumed`. The default is no breaks, so tests that bowl whole matches with `tick()` don't wait.
+- `GET /api/matches` and the simulate response: `status` `upcoming` / `innings_break` and `resumesAt` (`matches/views.ts`); the database keeps `live` / `stopped`.
+- WebSocket `match_status` (`realtime/match-status.ts`, wired in `server.ts`): after the ball that starts a break (after its `over_scored`), and `live` just before the first ball after it.
+- Predictions: no change needed. The ball that ends an innings already moves the state (and the cycle) on, so the next innings' over 1 is open during the break; a test now says so.
+- Load test: waits up to 30 s for the first ball (was 15 s, shorter than a pre-match break) and reports the longest gap between balls. A break never counted as missed: seqs stay consecutive across it; a test now says so.
+- Web: `break-notice.ts` (`Next match in 0:SS · predict over 1 now` / `Innings break · target N`), the `match_status` frame in `feed.ts`, a once-a-second clock in `page.tsx` while a break is on (`role="timer"`, so it isn't read out every second).
+
+**Tests:** `breaks.test.ts` (11), the simulator (5: both breaks, a restarted simulator, no breaks, the loop's timing), the matches routes (5) and the view (2), the WebSocket order (1), predictions in both breaks (1), config (7), the load test (2), web (5). Two planted faults in the simulator (`tick()` ignoring the break; the locked read ignoring the database) and two on the web (no `match_status` handler; the countdown rounded down) were each caught; the files were restored with identical hashes.
+
+**RISK (yours to weigh):** the brief asks for "at least one ball every 3 seconds". A break is 10 to 20 s without a ball, about 30 s of every 3-minute cycle. `PRE_MATCH_MS=0` and `INNINGS_BREAK_MS=0` on Render turn breaks off without a deploy of new code.
+
+**Accepted:** `match_status` isn't sent on connect (`GET /api/matches` gives it at page load; a fan who reconnects during a break sees no countdown). A `reset` during a break waits for that break's end in the simulator that started it.
+
 ---
 
 ## Status
@@ -665,7 +684,8 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
 | Reconnect replay (T-007) | Written by Claude in chat, reviewed by you, applied unchanged, plus one integration test; verified on a fresh clone, pushed; live 24 Dec: reconnect check, smoke and load all pass | `7c51ec4` |
 | Replay harness (T-007's database tests) | 13 tests, run against your replay; two planted faults caught; verified on a fresh clone, pushed | `ba16616` |
 | Single-ball over in one round trip | Done, verified on a fresh clone, pushed; live 24 Dec: smoke 7/7, load PASS (max 366 ms in all) | `4bdead1` |
-| AI commentary on every ball (FR-AI-01) | Done, verified locally with a fake LLM; fresh clone and live run in my report | `feat: AI commentary on every ball while fans watch` |
+| AI commentary on every ball (FR-AI-01) | Done, verified on a fresh clone, pushed; live 24 Dec: smoke 7/7, no AI lines yet (no key seen) | `6d41ea9` |
+| Breaks between play (FR-SIM-06) | Done, verified locally; fresh clone and live run in my report | `feat: pre-match and innings breaks` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 

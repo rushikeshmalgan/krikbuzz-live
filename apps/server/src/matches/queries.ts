@@ -1,5 +1,6 @@
 // SQL for the matches routes (parameterised only).
 import type { Pool } from 'pg';
+import type { Breaks } from '../sim/breaks.js';
 import type { SimulateAction } from './schemas.js';
 import {
   BALL_COLUMNS,
@@ -12,9 +13,10 @@ import {
   type MatchSummary,
 } from './views.js';
 
-export async function listMatches(pool: Pool): Promise<MatchSummary[]> {
+// `breaks` are the server's PRE_MATCH_MS and INNINGS_BREAK_MS: a match in one shows it.
+export async function listMatches(pool: Pool, breaks: Breaks): Promise<MatchSummary[]> {
   const { rows } = await pool.query<MatchRow>(`SELECT ${MATCH_COLUMNS} FROM matches ORDER BY id`);
-  return rows.map(toMatchSummary);
+  return rows.map((row) => toMatchSummary(row, breaks));
 }
 
 // null = unknown match. Every ball after `since`, in one response with no LIMIT
@@ -43,6 +45,7 @@ export async function applySimulateAction(
   pool: Pool,
   matchId: string,
   action: SimulateAction,
+  breaks: Breaks,
 ): Promise<MatchSummary | null> {
   if (action !== 'reset') {
     const status = action === 'start' ? 'live' : 'stopped';
@@ -51,7 +54,7 @@ export async function applySimulateAction(
       [matchId, status],
     );
     const row = rows[0];
-    return row === undefined ? null : toMatchSummary(row);
+    return row === undefined ? null : toMatchSummary(row, breaks);
   }
 
   // Reset: a new cycle from innings 1, over 1 ('{}' = fresh state). last_seq is untouched,
@@ -73,7 +76,8 @@ export async function applySimulateAction(
       ]);
     }
     await client.query('COMMIT');
-    return row === undefined ? null : toMatchSummary(row);
+    // '{}' is no break, so the reset match shows live.
+    return row === undefined ? null : toMatchSummary(row, breaks);
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

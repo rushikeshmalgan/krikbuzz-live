@@ -102,6 +102,8 @@ The simulator saves its state in the same transaction as each ball (shape final 
 
 An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it locks the over too.
 
+**Breaks (24 Dec, no schema change):** `matches.status` stays `live` or `stopped`. A break is read from what is already stored (`src/sim/breaks.ts`, `breakAt`). A complete state at `over` 1 with `deliveriesInOver` 0 can only have been written by the ball that ended the previous innings: in innings 1 by a cycle's result (the pre-match break), in innings 2 by innings 1's last ball (the innings break). `'{}'` (seed, reset) is no break. The break ends at that last ball's `created_at` plus `PRE_MATCH_MS` or `INNINGS_BREAK_MS`. The last ball is read with the match: `(SELECT created_at FROM balls WHERE balls.match_id = matches.id AND balls.seq = matches.last_seq)`, by the primary key, in `GET /api/matches`, the simulate response and the simulator's locked read.
+
 ## Key queries
 - Feed (REST, brief: every ball after `since` in one response): `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq` with **no LIMIT** (uses the primary key). Retention keeps this to at most about two cycles of balls.
 - WebSocket replay (internal paging): the same query with `LIMIT 500`, repeated with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, both naturally start at the oldest retained ball (gaps from retention are historical and allowed).

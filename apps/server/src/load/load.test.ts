@@ -1,7 +1,14 @@
 // The load test's pure parts: argument parsing, the analysis of what each client received,
 // and the printed report. Full runs against a local server are in load.integration.test.ts.
 import { describe, expect, it } from 'vitest';
-import { analyse, formatReport, parseLoadArgs, type ClientResult, type Receipt } from './load.js';
+import {
+  analyse,
+  DEFAULT_JOIN_TIMEOUT_MS,
+  formatReport,
+  parseLoadArgs,
+  type ClientResult,
+  type Receipt,
+} from './load.js';
 
 // This machine's clock runs this far ahead of the server's (like a laptop 2.9 s fast).
 const AHEAD = 2_900;
@@ -66,6 +73,21 @@ describe('analyse', () => {
     expect(report.clock?.offsetMs).toBe(ahead);
     expect(report.network).toEqual({ count: 2, p50: 50, p95: 80, max: 80 });
     expect(report.delay).toEqual({ count: 2, p50: 70, p95: 100, max: 100 });
+  });
+
+  it('a break (no ball for 20 s, then the next seq) is not a missed ball; the report names the longest gap', () => {
+    // seq 11 ends innings 1; seq 12 comes after INNINGS_BREAK_MS, seq 13 a ball interval later.
+    const receipts = [got(11, 2000), got(12, 22_000), got(13, 24_500)];
+    const report = analyse([client(1, receipts), client(2, receipts)], ALL_TIME);
+
+    expect(report.missed).toEqual([]);
+    expect(report.passed).toBe(true);
+    expect(report.longestGap).toEqual({ fromSeq: 11, toSeq: 12, ms: 20_000 });
+    expect(formatReport(report)).toContain('Longest gap between balls: 20.0 s (seq 11 to 12)');
+  });
+
+  it('waits longer for the first ball than the longest break (PRE_MATCH_MS, 20 s by default)', () => {
+    expect(DEFAULT_JOIN_TIMEOUT_MS).toBeGreaterThan(20_000 + 3_000);
   });
 
   it('names each client that missed a ball, and finds a ball that reached nobody', () => {

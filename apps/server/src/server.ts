@@ -15,6 +15,7 @@ import { scoredOverMessages } from './predictions/live.js';
 import { scoreInStatement, scoreOver } from './predictions/score-over.js';
 import { createConnectionHandler } from './realtime/connection.js';
 import { createHub, type Hub } from './realtime/hub.js';
+import { matchStatusMessage } from './realtime/match-status.js';
 import { createSimulator, type Simulator } from './sim/simulator.js';
 
 export const WS_PATH = '/ws';
@@ -75,6 +76,7 @@ export function startServer(
         intervalMs: config.simulator.intervalMs,
         onOverComplete: scoreOver,
         scoreInStatement,
+        breaks: config.simulator,
       })
     : null;
 
@@ -89,12 +91,21 @@ export function startServer(
   });
 
   // onBall listeners run after the ball's COMMIT, so fans never hear of a ball the
-  // database does not have. In this order: the ball goes out first, then (after an over's
-  // last ball) over_scored and the leaderboard, then the commentary call starts.
+  // database does not have. In this order: match_status "live" if the ball ends a break,
+  // the ball, then (after an over's last ball) over_scored, match_status if the ball starts a
+  // break, and the leaderboard (after its query), then the commentary call starts.
   simulator?.onBall((event) => {
+    if (event.resumed) {
+      hub.broadcast(event.ball.matchId, matchStatusMessage(null));
+    }
     hub.broadcastBall(event.ball);
   });
   simulator?.onBall(scoredOverMessages({ pool, hub }));
+  simulator?.onBall((event) => {
+    if (event.breakAfter !== null) {
+      hub.broadcast(event.ball.matchId, matchStatusMessage(event.breakAfter));
+    }
+  });
   simulator?.onBall(commentator.onBall);
 
   // noServer: ws does not attach to the HTTP server itself; we decide below which upgrade

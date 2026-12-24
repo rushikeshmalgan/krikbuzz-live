@@ -41,7 +41,7 @@ describe('loadConfig', () => {
       trustProxyHops: 1,
       logProxyChain: false,
       authRateLimitMax: 120,
-      simulator: { enabled: true, intervalMs: 2500 },
+      simulator: { enabled: true, intervalMs: 2500, preMatchMs: 20_000, inningsBreakMs: 10_000 },
       llm: null,
       llmDailyBudget: 300,
     });
@@ -94,6 +94,12 @@ describe('loadConfig', () => {
     ['SIM_INTERVAL_MS', '3001'],
     ['SIM_INTERVAL_MS', '2.5'],
     ['SIM_ENABLED', 'sometimes'],
+    ['PRE_MATCH_MS', '-1'],
+    ['PRE_MATCH_MS', '600001'],
+    ['PRE_MATCH_MS', '1.5'],
+    ['INNINGS_BREAK_MS', '-1'],
+    ['INNINGS_BREAK_MS', '600001'],
+    ['INNINGS_BREAK_MS', 'ten'],
     ['LLM_DAILY_BUDGET', '-1'],
     ['LLM_DAILY_BUDGET', 'ten'],
     ['LLM_DAILY_BUDGET', '2.5'],
@@ -195,5 +201,11 @@ describe('deployment settings', () => {
   it('reads SIM_ENABLED as a boolean, on by default (tests turn it off)', () => {
     expect(loadConfig(withEnv({ SIM_ENABLED: 'false' })).simulator.enabled).toBe(false);
     expect(loadConfig(validEnv).simulator.enabled).toBe(true);
+  });
+
+  it('reads PRE_MATCH_MS and INNINGS_BREAK_MS (0 to 600000; 0 = no break)', () => {
+    const config = loadConfig(withEnv({ PRE_MATCH_MS: '0', INNINGS_BREAK_MS: '600000' }));
+
+    expect(config.simulator).toMatchObject({ preMatchMs: 0, inningsBreakMs: 600_000 });
   });
 });

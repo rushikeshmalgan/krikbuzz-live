@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
 import { applySimulateAction } from '../matches/queries.js';
+import { NO_BREAKS } from './breaks.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
 import { initialState, parseState, type Outcome } from './engine.js';
 import {
@@ -189,7 +190,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       const sim = simulator();
       await sim.tick();
 
-      await applySimulateAction(pool, 'demo', 'stop');
+      await applySimulateAction(pool, 'demo', 'stop', NO_BREAKS);
 
       expect(await sim.tick()).toBeNull();
       expect(await storedSeqs()).toEqual([1]);
@@ -198,10 +199,10 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
     it('stopped and started again: the next ball carries on from the stored state', async () => {
       const sim = simulator();
       await sim.tick();
-      await applySimulateAction(pool, 'demo', 'stop');
+      await applySimulateAction(pool, 'demo', 'stop', NO_BREAKS);
       await sim.tick();
 
-      await applySimulateAction(pool, 'demo', 'start');
+      await applySimulateAction(pool, 'demo', 'start', NO_BREAKS);
 
       expect((await sim.tick())?.ball).toMatchObject({ seq: 2, over: 1, ballInOver: 2 });
     });
@@ -210,7 +211,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       const sim = simulator();
       await ticks(sim, 3);
 
-      await applySimulateAction(pool, 'demo', 'reset');
+      await applySimulateAction(pool, 'demo', 'reset', NO_BREAKS);
 
       expect((await sim.tick())?.ball).toMatchObject({
         seq: 4,
@@ -435,7 +436,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
     it('a ball that would end the cycle but is not stored deletes nothing', async () => {
       const sim = simulator({ matchId: 'tiny' });
       await ticks(sim, 23); // the next ball would end cycle 2 and delete cycle 1
-      await applySimulateAction(pool, 'tiny', 'stop');
+      await applySimulateAction(pool, 'tiny', 'stop', NO_BREAKS);
 
       expect(await sim.tick()).toBeNull();
 
@@ -462,6 +463,123 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
         Array.from({ length: 20 }, (_, i) => `${Math.floor(i / 6) + 1}.${(i % 6) + 1}`),
       );
       expect(parseState((await matchRow()).state)).toMatchObject({ over: 4, legalBallsInOver: 2 });
+    });
+  });
+
+  describe('breaks: PRE_MATCH_MS after a result, INNINGS_BREAK_MS after innings 1', () => {
+    // Match 'tiny' has 1 over an innings: with dots, ball 6 ends innings 1, ball 12 the cycle.
+    const breaks = { preMatchMs: 20_000, inningsBreakMs: 10_000 };
+    const t0 = new Date('2026-12-24T14:00:00.000Z');
+    const after = (ms: number): Date => new Date(t0.getTime() + ms);
+
+    // The clock only moves when the test moves it (Date alone is faked; timers stay real).
+    function clockAt(time: Date): void {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(time);
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("innings 1's last ball starts the innings break: nothing is bowled until it ends", async () => {
+      clockAt(t0);
+      const sim = simulator({ matchId: 'tiny', breaks });
+
+      const events = await ticks(sim, 6);
+      clockAt(after(9_999));
+      const during = await sim.tick();
+      clockAt(after(10_000));
+      const resumed = await sim.tick();
+      const next = await sim.tick();
+
+      expect(events[4]).toMatchObject({ inningsComplete: false, breakAfter: null, resumed: false });
+      expect(events[5]).toMatchObject({
+        inningsComplete: true,
+        matchComplete: false,
+        breakAfter: { status: 'innings_break', resumesAt: after(10_000) },
+        resumed: false,
+      });
+      expect(during).toBeNull();
+      expect(resumed).toMatchObject({
+        ball: { seq: 7, innings: 2, over: 1, ballInOver: 1 },
+        breakAfter: null,
+        resumed: true,
+      });
+      expect(next).toMatchObject({ ball: { seq: 8 }, resumed: false });
+    });
+
+    it("a cycle's result starts the pre-match break; then the new cycle opens at innings 1, over 1", async () => {
+      clockAt(t0);
+      const sim = simulator({ matchId: 'tiny', breaks });
+      await ticks(sim, 6);
+      clockAt(after(10_000));
+      const innings2 = await ticks(sim, 6);
+      const result = innings2[5];
+
+      clockAt(after(29_999));
+      const during = await sim.tick();
+      const storedDuring = await storedSeqs('tiny');
+      clockAt(after(30_000));
+      const first = await sim.tick();
+
+      expect(result).toMatchObject({
+        matchComplete: true,
+        ball: { seq: 12, cycle: 1 },
+        breakAfter: { status: 'upcoming', resumesAt: after(30_000) },
+      });
+      expect(during).toBeNull();
+      expect(storedDuring).toHaveLength(12);
+      expect(first).toMatchObject({
+        ball: { seq: 13, cycle: 2, innings: 1, over: 1, ballInOver: 1 },
+        resumed: true,
+      });
+    });
+
+    it('a restarted server, or a second instance, finds the break in the database and waits too', async () => {
+      clockAt(t0);
+      await ticks(simulator({ matchId: 'tiny', breaks }), 6);
+      const restarted = simulator({ matchId: 'tiny', breaks });
+
+      clockAt(after(5_000));
+      const during = await restarted.tick();
+      clockAt(after(10_000));
+      const resumed = await restarted.tick();
+
+      expect(during).toBeNull();
+      expect(resumed).toMatchObject({ ball: { seq: 7, innings: 2 }, resumed: true });
+    });
+
+    it('without breaks (tests, PRE_MATCH_MS=0): play goes straight on, as before', async () => {
+      const events = await ticks(simulator({ matchId: 'tiny' }), 13);
+
+      expect(events.map((event) => event?.ball.seq)).toEqual(
+        Array.from({ length: 13 }, (_, i) => i + 1),
+      );
+      expect(events.every((event) => event?.breakAfter === null && !event.resumed)).toBe(true);
+    });
+
+    it('the loop sleeps through a break, then keeps the ball interval', async () => {
+      const sim = simulator({
+        matchId: 'tiny',
+        intervalMs: 20,
+        breaks: { preMatchMs: 0, inningsBreakMs: 400 },
+      });
+      const bowled: BallEvent[] = [];
+      sim.onBall((event) => bowled.push(event));
+      sim.start();
+
+      await vi.waitFor(() => expect(bowled.length).toBeGreaterThanOrEqual(9), { timeout: 5000 });
+      await sim.stop();
+      const gaps = bowled
+        .slice(1, 9)
+        .map(
+          (event, i) => Date.parse(event.ball.createdAt) - Date.parse(bowled[i]!.ball.createdAt),
+        );
+
+      // Ball 6 ends innings 1: ball 7 comes 400 ms after it, every other ball about 20 ms on.
+      expect(gaps[5]).toBeGreaterThanOrEqual(400);
+      expect(gaps.filter((_, i) => i !== 5).every((gap) => gap < 400)).toBe(true);
     });
   });
 

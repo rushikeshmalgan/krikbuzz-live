@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Breaks } from './sim/breaks.js';
 
 export interface LlmConfig {
   provider: 'groq' | 'gemini';
@@ -19,8 +20,10 @@ export interface Config {
   logProxyChain: boolean;
   // Signup + login requests allowed per IP per minute.
   authRateLimitMax: number;
-  // The demo match's ball loop. Off in tests, which drive the simulator themselves.
-  simulator: { enabled: boolean; intervalMs: number };
+  // The demo match's ball loop. Off in tests, which drive the simulator themselves. The two
+  // breaks (sim/breaks.ts): after a cycle's result before the new cycle's first ball, and
+  // after innings 1 before innings 2. GET /api/matches uses them too, for resumesAt.
+  simulator: { enabled: boolean; intervalMs: number } & Breaks;
   // null means "no LLM configured": AI features use their template fallbacks.
   llm: LlmConfig | null;
   // AI commentary calls allowed per UTC day (ai/budget.ts); 0 keeps every ball on its template.
@@ -66,6 +69,8 @@ const originList = z.string().transform((raw, ctx) => {
   return origins;
 });
 
+const breakMs = z.coerce.number().int().min(0).max(600_000);
+
 const envSchema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -85,6 +90,9 @@ const envSchema = z
     // At least one ball every 3 s (brief); as low as 10 ms so tests can run fast loops.
     SIM_INTERVAL_MS: z.coerce.number().int().min(10).max(3000).default(2500),
     SIM_ENABLED: z.stringbool().default(true),
+    // Breaks without balls (24 Dec). 0 = none; at most 10 minutes.
+    PRE_MATCH_MS: breakMs.default(20_000),
+    INNINGS_BREAK_MS: breakMs.default(10_000),
     LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),
@@ -148,7 +156,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     logProxyChain: parsed.LOG_PROXY_CHAIN,
     authRateLimitMax: parsed.AUTH_RATE_LIMIT_MAX,
-    simulator: { enabled: parsed.SIM_ENABLED, intervalMs: parsed.SIM_INTERVAL_MS },
+    simulator: {
+      enabled: parsed.SIM_ENABLED,
+      intervalMs: parsed.SIM_INTERVAL_MS,
+      preMatchMs: parsed.PRE_MATCH_MS,
+      inningsBreakMs: parsed.INNINGS_BREAK_MS,
+    },
     llm,
     llmDailyBudget: parsed.LLM_DAILY_BUDGET,
   };

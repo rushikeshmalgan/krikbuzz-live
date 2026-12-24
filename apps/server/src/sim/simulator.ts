@@ -22,9 +22,16 @@
 // - onBall listeners (T-007 WebSocket hub, T-014 AI commentary): run AFTER the commit,
 //   so nobody hears about a ball the database doesn't have.
 // Every ball is stored with a template commentary line; T-014 may replace it later.
+//
+// Breaks (24 Dec, sim/breaks.ts): after a cycle's result the loop waits breaks.preMatchMs
+// before the new cycle's first ball, and after innings 1 breaks.inningsBreakMs before
+// innings 2. The loop sleeps until the break ends, and tick() bowls nothing before then.
+// A simulator that didn't bowl the ball that began it (a restart, a second instance) finds
+// the break in the database on the locked path.
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { errorLabel } from '../log.js';
 import { BALL_COLUMNS, toBall, type Ball, type BallRow } from '../matches/views.js';
+import { breakAfterBall, breakAt, NO_BREAKS, type Breaks, type MatchBreak } from './breaks.js';
 import { templateCommentary } from './commentary.js';
 import {
   bowl,
@@ -54,6 +61,10 @@ export interface BallEvent {
   // The over this ball scored; null if it scored none (not an over's last ball, no scoring
   // set, or the over had been scored already).
   overScored: OverScored | null;
+  // The break this ball starts (it ended innings 1 or the match); null if none.
+  breakAfter: MatchBreak | null;
+  // True for the first ball after a break this simulator waited out: play has resumed.
+  resumed: boolean;
 }
 
 export type BallListener = (event: BallEvent) => void;
@@ -99,10 +110,14 @@ export interface SimulatorOptions {
   // When set as well, an over's last ball usually scores its over in its own statement
   // instead of taking the locked path; see bowlFromKnown for when it can't.
   scoreInStatement?: InStatementScoring;
+  // PRE_MATCH_MS and INNINGS_BREAK_MS. Default: no breaks, so a test can bowl a whole match
+  // with tick() and never wait.
+  breaks?: Breaks;
 }
 
 export interface Simulator {
-  // Bowls one ball. Resolves null (and stores nothing) if the match is stopped or unknown.
+  // Bowls one ball. Resolves null (and stores nothing) if the match is stopped, unknown or in
+  // a break.
   tick: () => Promise<BallEvent | null>;
   start: () => void;
   // Stops the loop and waits for a ball in progress to finish.
@@ -132,6 +147,7 @@ interface LockedMatch {
   last_seq: string;
   overs_per_innings: number;
   state: unknown;
+  last_ball_at: Date | null;
 }
 
 // The row of an over's last ball stored with its scoring: over_scored is true if its
@@ -254,10 +270,15 @@ export function createSimulator({
   chooseOutcome = () => pickOutcome(Math.random),
   onOverComplete,
   scoreInStatement,
+  breaks = NO_BREAKS,
 }: SimulatorOptions): Simulator {
   const listeners = new Set<BallListener>();
   // The match as this simulator's latest stored ball left it; null = read it under the lock.
   let known: KnownMatch | null = null;
+  // The end of the break this simulator knows of: no ball before it. Set by a ball that
+  // starts a break, or by the locked path finding one in the database; cleared by the next
+  // ball stored.
+  let resumesAt: Date | null = null;
 
   function notify(event: BallEvent): void {
     for (const listener of listeners) {
@@ -273,6 +294,9 @@ export function createSimulator({
   // The ball is committed: remember where it left the match (unless a later ball came back
   // first, as overlapping ticks can), then tell the listeners straight away.
   function stored(planned: PlannedBall, row: BallRow, overScored: OverScored | null): BallEvent {
+    const breakAfter = breakAfterBall(planned.result, planned.createdAt, breaks);
+    // tick() only gets this far once a known break has ended, so this ball resumes play.
+    const resumed = resumesAt !== null;
     if (known === null || Number(row.seq) > Number(known.lastSeq)) {
       known = {
         setup: planned.from.setup,
@@ -281,6 +305,7 @@ export function createSimulator({
         state: planned.result.next,
         overRuns: overRunsAfter(planned),
       };
+      resumesAt = breakAfter?.resumesAt ?? null;
     }
     const event: BallEvent = {
       ball: toBall(row),
@@ -288,6 +313,8 @@ export function createSimulator({
       inningsComplete: planned.result.inningsComplete,
       matchComplete: planned.result.matchComplete,
       overScored,
+      breakAfter,
+      resumed,
     };
     notify(event);
     return event;
@@ -300,13 +327,23 @@ export function createSimulator({
   ): Promise<LockedBall | null> {
     // FOR UPDATE locks the match row until COMMIT: a second simulator (a deploy overlap)
     // or /simulate waits here, so the state can never be read twice and forked.
+    // last_ball_at times a break (sim/breaks.ts). FOR UPDATE locks only the matches row.
     const { rows } = await client.query<LockedMatch>(
-      `SELECT team_a, team_b, status, cycle, last_seq, overs_per_innings, state
+      `SELECT team_a, team_b, status, cycle, last_seq, overs_per_innings, state,
+              (SELECT created_at FROM balls
+               WHERE balls.match_id = matches.id AND balls.seq = matches.last_seq) AS last_ball_at
        FROM matches WHERE id = $1 FOR UPDATE`,
       [matchId],
     );
     const match = rows[0];
     if (match === undefined || match.status !== 'live') {
+      return null;
+    }
+    // A break this simulator didn't start (a restart, or another instance bowled the ball
+    // that began it): bowl nothing, and let the loop sleep until it ends.
+    const current = breakAt(match.state, match.last_ball_at, breaks, createdAt);
+    if (current !== null) {
+      resumesAt = current.resumesAt;
       return null;
     }
 
@@ -351,7 +388,8 @@ export function createSimulator({
     client.release();
 
     if (result === null) {
-      // Stopped or unknown: nothing to remember, so the next ball reads the match again.
+      // Stopped, unknown or in a break: nothing to remember, so the next ball reads the
+      // match again.
       known = null;
       return null;
     }
@@ -432,6 +470,11 @@ export function createSimulator({
   async function tick(): Promise<BallEvent | null> {
     // The ball is bowled now: this moment, on this server's clock, is its createdAt.
     const createdAt = new Date();
+    if (resumesAt !== null && createdAt < resumesAt) {
+      // A break this simulator knows of: no ball yet. Checked before an outcome is picked, so
+      // a test's scripted outcomes aren't used up.
+      return null;
+    }
     const outcome = chooseOutcome();
     try {
       const from = known;
@@ -467,9 +510,19 @@ export function createSimulator({
     await inFlight;
     inFlight = null;
     if (running) {
-      // Start-to-start timing: the gap between balls stays intervalMs however long a tick took.
-      schedule(Math.max(0, intervalMs - (Date.now() - startedAt)));
+      schedule(nextDelay(startedAt));
     }
+  }
+
+  function nextDelay(startedAt: number): number {
+    const now = Date.now();
+    if (resumesAt !== null && resumesAt.getTime() > now) {
+      // A break: wake when it ends. (Waking a moment early is harmless: tick() bowls nothing
+      // and the loop sleeps for the rest.)
+      return resumesAt.getTime() - now;
+    }
+    // Start-to-start timing: the gap between balls stays intervalMs however long a tick took.
+    return Math.max(0, intervalMs - (now - startedAt));
   }
 
   function schedule(delayMs: number): void {

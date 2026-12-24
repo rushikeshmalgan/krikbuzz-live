@@ -9,6 +9,7 @@ import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
 import { applySimulateAction } from '../matches/queries.js';
+import { NO_BREAKS } from '../sim/breaks.js';
 import { startServer, type RunningServer } from '../server.js';
 import type { Outcome } from '../sim/engine.js';
 import { createSimulator, type Simulator } from '../sim/simulator.js';
@@ -160,6 +161,19 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
       expect((await predict(fan, { innings: 1, over: 3, bucket: '0-5' })).status).toBe(201);
       expect((await predict(fan, { innings: 2, over: 5, bucket: '11+' })).status).toBe(201);
     });
+
+    it("during the breaks: innings 2's over 1 after innings 1, and the new cycle's over 1 after a result", async () => {
+      await bowl(Array<Outcome>(30).fill(dot)); // innings 1 done: the innings break
+      const inningsBreak = await predict(fan, { innings: 2, over: 1, bucket: '0-5' });
+      await bowl(Array<Outcome>(30).fill(dot)); // the result: the pre-match break
+      const preMatch = await predict(fan, { innings: 1, over: 1, bucket: '6-10' });
+
+      expect([inningsBreak.status, preMatch.status]).toEqual([201, 201]);
+      expect(await storedPredictions()).toEqual([
+        { user_id: FAN_ID, cycle: 1, innings: 2, over_no: 1, bucket: '0-5' },
+        { user_id: FAN_ID, cycle: 2, innings: 1, over_no: 1, bucket: '6-10' },
+      ]);
+    });
   });
 
   describe('locked (409 OVER_LOCKED)', () => {
@@ -220,7 +234,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('predictions (TEST_DATA
 
     it('a new cycle replays the same overs: after a reset the fan predicts innings 1 over 1 again', async () => {
       await predict(fan, { innings: 1, over: 1, bucket: '0-5' });
-      await applySimulateAction(pool, 'demo', 'reset');
+      await applySimulateAction(pool, 'demo', 'reset', NO_BREAKS);
 
       expect((await predict(fan, { innings: 1, over: 1, bucket: '6-10' })).status).toBe(201);
       expect((await storedPredictions()).map((p) => [p.cycle, p.bucket])).toEqual([

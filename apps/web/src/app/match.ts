@@ -1,10 +1,16 @@
+// upcoming and innings_break are the breaks between play: no ball until resumesAt.
+export const matchStatuses = ['live', 'stopped', 'upcoming', 'innings_break'] as const;
+
 export type Match = {
   id: string;
   cycle: number;
   teamA: string;
   teamB: string;
-  status: 'live' | 'stopped';
+  status: (typeof matchStatuses)[number];
   lastSeq: number;
+  // During a break: when the next ball is due (ISO). Updated by match_status messages.
+  resumesAt?: string | null;
+  target?: number | null;
 };
 
 export type Ball = {
