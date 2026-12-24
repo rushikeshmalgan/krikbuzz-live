@@ -2,7 +2,7 @@
 
 > Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, it is copied here exactly.
 
-> **Status (v3, 22 Dec; T-005, template commentary, the WebSocket hub and `sentAt` built 23 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
+> **Status (v3, 22 Dec; T-005, template commentary, the WebSocket hub and `sentAt` built 23 Dec; AI commentary and Ask built 24 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
 
 **Base:** `https://<backend-host>`. JSON everywhere. Auth: `Authorization: Bearer <jwt>`.
 
@@ -85,6 +85,9 @@ Field rules:
 - `batter` and `bowler` are invented players (no real cricketer's name: the simulator makes up every run and wicket).
 - `commentary` is a template line written **with the ball**, so every ball has commentary from the start, and `commentarySource` is `"template"` (decided 23 Dec). The last ball of an innings also gives the total and the target; the last ball of a match gives the result.
 - While at least one fan is connected to the match, T-014 asks the LLM for an AI line **after** the ball is broadcast (it never delays the ball), replaces the stored line and sets `commentarySource` to `"ai"`; the WebSocket `commentary` message sends the new line. If the LLM fails, the template line stays.
+  - Only for a big moment (built 24 Dec): a wicket, a four or a six off the bat, an over's last ball, the end of an innings, the result. Every other ball keeps its template line.
+  - At most `LLM_DAILY_BUDGET` calls per UTC day (default 300); after that, template lines only until the next day.
+  - The LLM gets 3 s. A line with a number that isn't in the ball's facts, a player who isn't in the match or a predicted winner is thrown away (the template line stays).
 - `commentary` and `commentarySource` are both `null` only for balls stored before migration 002 (23 Dec).
 - `createdAt` is when the ball was bowled, on the server's clock (ISO 8601 in UTC, with milliseconds).
 
@@ -94,7 +97,7 @@ Query (ours): `matchId` is required; `since` is optional and follows the REST fe
 Server → client messages:
 - `{ "type": "ball", "seq": 1042, ...Ball, "sentAt": "2026-12-22T10:00:00.064Z" }` **[contract: type + integer seq]**
   - `sentAt` (ours, 23 Dec): when the server sent the message, on its own clock, in the same format as `createdAt`. It is built once per ball, so every fan of the match gets the same value. `sentAt` minus `createdAt` is the server's share of the delay, measured on one clock. A replayed ball gets the time of the replay. REST balls have no `sentAt`.
-- `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line)
+- `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line, once the new line is stored; it may arrive after later balls, so `seq` says which ball it belongs to)
 - `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }` (sent to the match's fans once the message is stored: the same object as the POST's `message`; never for a blocked message)
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
 - `{ "type": "leaderboard", "leaderboard": [ ... ] }` (ours, T-010): sent after each `over_scored`, with the same entries as `GET /api/matches/:id/leaderboard`. It needs one more query, so it follows a moment later; if that query fails, it is not sent and fans keep the previous leaderboard.
@@ -165,6 +168,14 @@ Success: 200 `{ "answer": "..." }`
 Errors: 400, 401, 404, 429 RATE_LIMITED
 Rate limit (ours): 5 requests/minute per authenticated user
 Notes: on LLM failure or timeout (8 s), still 200 with an honest fallback answer.
+
+Details (ours, built 24 Dec):
+- Checks in this order: 401 UNAUTHORIZED, 400 VALIDATION_ERROR (`question` is trimmed first; `question must be a string`, `question must be 1–300 characters`, counted in Unicode characters), 429 RATE_LIMITED with `Retry-After` (an invalid body doesn't count against the 5), 404 NOT_FOUND (`Match not found`), then 200.
+- The answer uses only facts read with SQL for the match's current cycle: the score, overs, run rate, target and required rate, the last 12 balls, the batters' and bowlers' totals, who is at the crease, and both line-ups.
+- Refused without an LLM call, still 200: a question about who will win or how the match will end, and a question about a player in neither line-up (`"V. Halbe is not playing in this match (India v Australia), so I have no facts about them."`).
+- An LLM answer with a number that isn't in the facts, a predicted winner or a player not in the match is replaced: `"Sorry, I couldn't answer that reliably from the match data."`, or the fixed answer below for a simple question.
+- Without an LLM (no `LLM_API_KEY`): simple questions about the score, overs, run rate or target get a fixed answer from the facts (`"Australia are 34/2 after 3.4 overs. The run rate is 9.27."`); anything else gets `"AI answers aren't available right now. I can still tell you the score, overs, run rate and target."`
+- Timeout: `"Sorry, I couldn't get an answer in time. Please try again."`; LLM error: `"Sorry, AI answers aren't working right now. Please try again later."` (for a simple question, the fixed answer instead).
 
 ### POST /api/matches/:id/simulate  **[contract: path, admin only]**  (FR-SIM-05)
 Auth: admin only (401 without a valid token, 403 for fans)

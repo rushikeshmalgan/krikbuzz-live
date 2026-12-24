@@ -16,7 +16,10 @@ function batRuns(runs: number): string {
   return count(runs, 'run');
 }
 
-function whatHappened(ball: BallFacts): string {
+// "FOUR!", "OUT!", "wide." Also used by Ask's facts (ai/facts.ts) to describe recent balls.
+export function whatHappened(
+  ball: Pick<BallFacts, 'extraType' | 'runs' | 'extras' | 'wicket'>,
+): string {
   switch (ball.extraType) {
     case 'wide':
       return 'wide.';

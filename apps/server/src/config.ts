@@ -23,6 +23,8 @@ export interface Config {
   simulator: { enabled: boolean; intervalMs: number };
   // null means "no LLM configured": AI features use their template fallbacks.
   llm: LlmConfig | null;
+  // AI commentary calls allowed per UTC day (ai/budget.ts); 0 keeps every ball on its template.
+  llmDailyBudget: number;
 }
 
 // Thrown when the environment is invalid. The message names each bad variable
@@ -86,6 +88,7 @@ const envSchema = z
     LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),
+    LLM_DAILY_BUDGET: z.coerce.number().int().min(0).default(300),
   })
   .superRefine((env, ctx) => {
     // The key alone is not enough to call an LLM: we also need to know which one.
@@ -147,5 +150,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     authRateLimitMax: parsed.AUTH_RATE_LIMIT_MAX,
     simulator: { enabled: parsed.SIM_ENABLED, intervalMs: parsed.SIM_INTERVAL_MS },
     llm,
+    llmDailyBudget: parsed.LLM_DAILY_BUDGET,
   };
 }

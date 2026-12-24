@@ -1,6 +1,11 @@
 import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
+import { createAsker } from './ai/ask.js';
+import { createDailyBudget } from './ai/budget.js';
+import { createCommentator } from './ai/commentary.js';
+import { loadFacts } from './ai/facts.js';
+import { createProvider, type LlmProvider } from './ai/provider.js';
 import { createApp } from './app.js';
 import { createModerator, type Moderator } from './chat/moderation.js';
 import type { Config } from './config.js';
@@ -39,19 +44,24 @@ export interface ServerOptions {
   // Chat moderation. Default: the word list alone. T-013 (Thursday) passes the LLM moderator
   // in here as createModerator({ llm }); tests pass a fake.
   moderator?: Moderator;
+  // The LLM behind AI commentary and Ask. Default: the one LLM_PROVIDER, LLM_MODEL and
+  // LLM_API_KEY configure, or none without a key (null: both features use their fallbacks).
+  // Tests pass a fake.
+  llm?: LlmProvider | null;
 }
 
 // Starts one HTTP server that serves both Express routes and the WebSocket upgrade
 // at /ws on the same port.
 export function startServer(
   config: Config,
-  { moderator = createModerator() }: ServerOptions = {},
+  { moderator = createModerator(), llm = createProvider(config.llm) }: ServerOptions = {},
 ): Promise<RunningServer> {
   // The pool connects lazily: no database connection is made until the first query.
   const pool = createPool(config.databaseUrl);
   // Before the app: chat broadcasts through it. Its heartbeat starts only once we listen.
   const hub = createHub();
-  const app = createApp({ config, pool, hub, moderator });
+  const asker = createAsker({ loadFacts: (matchId) => loadFacts(pool, matchId), provider: llm });
+  const app = createApp({ config, pool, hub, moderator, asker });
   const httpServer = createServer(app);
 
   // Bowls for the demo match whether or not anyone is connected. Each tick checks the
@@ -68,13 +78,24 @@ export function startServer(
       })
     : null;
 
+  // AI commentary (T-014): for a big moment while fans are watching, an AI line replaces the
+  // ball's template line later, within the daily budget. Its listener returns at once.
+  const commentator = createCommentator({
+    pool,
+    hub,
+    provider: llm,
+    budget: createDailyBudget({ limit: config.llmDailyBudget }),
+    teams: [DEMO_MATCH.teamA, DEMO_MATCH.teamB],
+  });
+
   // onBall listeners run after the ball's COMMIT, so fans never hear of a ball the
-  // database does not have. Registered before T-014's commentary listener: the ball goes
-  // out first, then (after an over's last ball) over_scored and the leaderboard.
+  // database does not have. In this order: the ball goes out first, then (after an over's
+  // last ball) over_scored and the leaderboard, then the commentary call starts.
   simulator?.onBall((event) => {
     hub.broadcastBall(event.ball);
   });
   simulator?.onBall(scoredOverMessages({ pool, hub }));
+  simulator?.onBall(commentator.onBall);
 
   // noServer: ws does not attach to the HTTP server itself; we decide below which upgrade
   // requests it gets. perMessageDeflate is off (also the ws default) on purpose: it would
@@ -115,6 +136,8 @@ export function startServer(
     hub.stop();
     // No new ball may start, and a ball in progress finishes before the pool closes.
     await simulator?.stop();
+    // Cancels the commentary calls in progress, so none writes to a closed pool.
+    await commentator.stop();
     // Existing WebSocket connections keep a server open, so end them first.
     for (const client of wss.clients) {
       client.terminate();
