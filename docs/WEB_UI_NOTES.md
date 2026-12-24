@@ -10,7 +10,8 @@
 
 ## 2. Change log
 
-- 2026-12-24 · `HEAD` · Switched to a light printed scorecard palette for daylight reading. Ink boundaries and red wickets make the two events easy to distinguish.
+- 2026-12-24 · `HEAD` · Separated production TypeScript inputs from Vitest tests after Vercel failed with TS2307. The workspace typecheck still covers tests.
+- 2026-12-24 · `8e8ff88` · Switched to a light printed scorecard palette for daylight reading. Ink boundaries and red wickets make the two events easy to distinguish.
 - 2026-12-24 · `3c10b23` · Added accounts, moderated chat, predictions and live rankings so fans can participate without losing the score.
 - 2026-12-23 · `9d2bede` · Verified the local server contract, corrected legal extras and finished overs, stopped permanent reconnect loops, added full jitter and centralised the theme for the next redesign.
 - 2026-12-23 · `b71a1fb` · Added this handover so the merge agent can check the web changes and replay dependencies.
@@ -50,6 +51,8 @@ Paths relative to `apps/web/`.
 - `src/app/fonts/barlow-condensed-OFL.txt` — Barlow font licence.
 - `src/app/fonts/inter.woff2` — Variable Inter for interface text.
 - `src/app/fonts/inter-OFL.txt` — Inter font licence.
+- `next.config.ts` — Selects the build TypeScript config for production and keeps the default for development.
+- `tsconfig.build.json` — Inherits the web compiler options and excludes the test files matched by Vitest.
 - `vitest.config.mts` — Removed `passWithNoTests` so missing tests fail the run.
 
 ## 4. Data flow
@@ -135,6 +138,8 @@ No packages added. The app uses React, TypeScript and plain CSS. Next loads Inte
 
 Set `NEXT_PUBLIC_API_URL` (API base) and `NEXT_PUBLIC_WS_URL` (socket URL ending in `/ws`) before dev or build. The client adds `/ws` for a root socket path. Use `apps/web/.env.local` locally.
 
+Vercel uses the Next.js preset with root `apps/web`. The preview for `8e8ff88` and production build for `07c1643` compiled, then failed resolving `vitest` in five test files. Vitest is a root dev dependency. Keep production type checking enabled and run the workspace typecheck with root dev dependencies installed.
+
 ## 8. How to verify
 
 From the repo root with Node 22.12 or later in the 22.x series, run these commands. Use `npm.cmd` if PowerShell blocks `npm.ps1`.
@@ -148,6 +153,7 @@ npm run build -w @krikbuzz/web
 ```
 
 Expect 34 tests across five files, clean type and lint checks, and a successful production build with `/` prerendered.
+After pushing `web-ui`, check the Vercel preview for that exact commit. Production tracks `main` and requires the fix to be merged.
 
 For the backend, use a checkout containing the chat routes at `ab73fdb` or the merged tree. Use a fresh local PostgreSQL database, generated development credentials and a local web origin allowed by CORS. See `apps/server/src/config.ts` for required variables. With a private ignored server environment configured, run these scripts from that root.
 
