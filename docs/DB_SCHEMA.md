@@ -107,9 +107,11 @@ An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it lo
 - WebSocket replay (internal paging): the same query with `LIMIT 500`, repeated with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, both naturally start at the oldest retained ball (gaps from retention are historical and allowed).
 - Is an over open for predictions: read `cycle, state` from `matches` under `FOR SHARE` (see "Prediction insert"). The lock is decided from `matches.state`, **not** by searching `balls`.
 - Leaderboard (all cycles: points accumulate across match loops; `leaderboard.ts`): `SELECT u.id, u.name, SUM(p.points), COUNT(*), COUNT(*) FILTER (WHERE p.points = 10) AS exact, COUNT(*) FILTER (WHERE p.points = 3) AS close FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY SUM(p.points) DESC, u.name, u.id LIMIT 50`. Shared ranks (1, 2, 2, 4) are worked out in code (`withRanks`, a pure function). `points IS NOT NULL` leaves out unscored and void predictions.
+- Chat message (one statement, `chat/queries.ts`): `WITH inserted AS (INSERT INTO chat_messages (match_id, user_id, text) SELECT id, $2, $3 FROM matches WHERE id = $1 RETURNING id, user_id, text, created_at) SELECT inserted.*, users.name FROM inserted JOIN users ON users.id = inserted.user_id`. No row back means no such match (404); the sender's name comes in the same round trip. A deleted user's token fails the `user_id` foreign key (23503), answered as 401.
+- Recent chat (GET): `SELECT ... FROM chat_messages c JOIN users u ON u.id = c.user_id WHERE c.match_id = $1 ORDER BY c.created_at DESC, c.id DESC LIMIT $2` (the order of `chat_match_idx`), reversed in code so the newest is last. Only an empty result runs a second query, to tell "no messages" from "no such match".
 
-## Insert a ball (one statement; with scoring, one transaction)
-An ordinary ball is ONE statement (`WRITE_BALL` in `simulator.ts`), so one round trip to the database, and all or nothing like a transaction. The simulator remembers the match as its last ball left it and works the next ball out in memory; the UPDATE's WHERE is the guard.
+## Insert a ball (one statement; on the locked path, one transaction)
+A ball is ONE statement, so one round trip to the database, and all or nothing like a transaction: `WRITE_BALL` in `simulator.ts`, or for an over's last ball the same steps plus the over's scoring (below). The simulator remembers the match as its last ball left it and works the next ball out in memory; the UPDATE's WHERE is the guard.
 ```sql
 WITH moved AS (
   -- 1. Next seq, the new simulator state and (after innings 2) the next cycle ($4).
@@ -131,7 +133,34 @@ SELECT * FROM stored;
 ```
 No row back means the guard refused the ball: the match was stopped, started again or reset by `/simulate`, or another instance bowled (a deploy overlap). The statement then changed nothing, and the ball takes the locked path.
 
-**Locked path:** the first ball after a start, a ball the guard refused, and an over's last ball once the scoring hook (T-010) is set.
+**An over's last ball (one statement since 23 Dec):** the three steps above, then the over's scoring, in ONE statement (`BALL_AND_CLAIM_AND_SCORE` in `score-over.ts`). One round trip, where the locked path takes six.
+```sql
+WITH moved AS (...), stored AS (...), retained AS (...),  -- 1-3 as above, $1-$20
+claimed AS (
+  -- 4. Claim the over: only if the ball was stored (FROM moved) and the over isn't claimed.
+  --    $25 = the over's runs, extras included, added up by the simulator from the balls it
+  --    stored (this ball isn't in `balls` yet for this statement, so it can't SUM them).
+  --    $26 = the bucket, a pure function of those runs (bucketFor, in code).
+  INSERT INTO scored_overs (match_id, cycle, innings, over_no, runs, bucket)
+  SELECT $21, $22, $23, $24, $25, $26 FROM moved
+  ON CONFLICT DO NOTHING
+  RETURNING over_no
+), scored AS (
+  -- 5. Score every unscored prediction for the over, only if this claim inserted the row.
+  --    $27-$29 are what a "0-5", "6-10" and "11+" prediction earn (pointsFor, in code).
+  UPDATE predictions
+  SET points = CASE bucket WHEN '0-5' THEN $27 WHEN '6-10' THEN $28 WHEN '11+' THEN $29 END
+  WHERE match_id=$21 AND cycle=$22 AND innings=$23 AND over_no=$24 AND points IS NULL
+    AND EXISTS (SELECT 1 FROM claimed)
+)
+-- 6. The stored ball for the broadcast, and whether this statement scored the over.
+SELECT stored.*, EXISTS (SELECT 1 FROM claimed) AS over_scored FROM stored;
+```
+- **The over's runs, from memory:** the simulator adds every ball it stores to the over's total. It knows the total only if it stored every delivery of the over, and the guard keeps that true: if anyone else stores a ball, ours stores nothing and the locked path reads the match again. After reading the match mid-over (the first ball after a start or a restart, a refused ball) it doesn't know the total, so that over's last ball takes the locked path.
+- **Why every prediction for the over is there:** a statement reads every table as it was when the statement began, even if it then waits for a lock (READ COMMITTED: only the row it waited for is checked again). An over locks at its first delivery (T-009): every prediction for it was saved before that delivery's statement committed, and the over's last ball is sent after that. A prediction this statement waits for (one holding the match row under `FOR SHARE`) is for a later over, and stays unscored as it should.
+- **Except an over that ends at its first delivery** (all out, or the chase won, at the over's first ball, a wide included). That ball also locks the over, so a prediction for the over may be holding the match row while the statement waits, and the statement would not see it. So that ball (since 24 Dec) takes the lock first, in a statement of its own: `BEGIN; SELECT 1 FROM matches WHERE id = $1 FOR UPDATE;` this statement; `COMMIT`. The statement begins only once the lock is held, so it sees every prediction saved before, including one the lock waited for. The pool runs in pipeline mode (`db/pool.ts`): pg sends the four without waiting for each answer, so they cost one round trip (`lockThenWrite` in `sim/simulator.ts`).
+
+**Locked path:** the first ball after a start, a ball the guard refused, and an over's last ball whose runs the simulator doesn't know.
 ```sql
 BEGIN;
 -- 0. Lock the match row and read the state. A second simulator (deploy overlap)
@@ -162,11 +191,11 @@ WITH claimed AS (
 SELECT over_no FROM claimed;
 COMMIT;
 ```
-- **Cost:** an over's last ball takes six round trips (BEGIN, the lock, the ball, the run total, claim-and-score, COMMIT): about 380 ms at a 63 ms round trip. Every other ball takes one.
+- **Cost:** one round trip per ball, an over's last ball included, and since 24 Dec an over that ends at its first delivery too. On the locked path an over's last ball takes six (BEGIN, the lock, the ball, the run total, claim-and-score, COMMIT): measured live on 23 Dec, before the one-statement change, at 724 ms against 122 ms for other balls; on 24 Dec a match-winning six at an over's first ball still took the locked path, 713 ms on the server.
 - **Void overs:** an over that is never bowled (the innings ended early) gets no `scored_overs` row, so its predictions keep `points` NULL: they earn nothing and the leaderboard leaves them out.
 - **Why one statement:** every statement is a network round trip to the database, and fans wait for all of them. A ball used to take five (BEGIN, SELECT ... FOR UPDATE, UPDATE, INSERT, COMMIT). Measured 23 Dec with a 63 ms round trip: 281 ms from the transaction's start to the broadcast before, 64 ms (median) from the bowling now.
 - **Why the guard is enough:** only three statements change a match: a ball (`last_seq + 1`), `/simulate` stop or start (`status`) and `/simulate` reset (`cycle + 1`); the seed never overwrites a match. `last_seq` and `cycle` only grow, so a live match at the remembered `last_seq` and `cycle` is exactly the match the ball was worked out from. An UPDATE that had to wait for another transaction checks its WHERE again on the row that transaction left (READ COMMITTED).
-- **Why one transaction with scoring:** a crash must never leave a completed over unscored. The ball and its scoring are saved together or not at all; after a crash the simulator resumes from the last committed state.
+- **Why the ball and its scoring together (one statement, or one transaction on the locked path):** a crash must never leave a completed over unscored. The ball and its scoring are saved together or not at all; after a crash the simulator resumes from the last committed state.
 - `scored_overs` + `ON CONFLICT DO NOTHING` is the second guard: even if the same over were processed twice (for example two server instances briefly overlapping during a deploy), only the first insert returns a row, so points are written once. A second run that races the first waits for its insert, then finds the row: it scores nothing.
 - Broadcast `ball`, then `over_scored` (if the over was scored), then the leaderboard, only **after** the statement or the COMMIT has returned, so no client sees data the database doesn't have. The leaderboard needs one more query (above), which runs in the background so the next ball isn't held up. If the ball fails, nothing is broadcast, and the next ball reads the match again under the lock.
 - `created_at` comes with the INSERT (since 23 Dec), so the column's `DEFAULT now()` is no longer used for balls. No migration was needed.

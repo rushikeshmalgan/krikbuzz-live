@@ -20,12 +20,15 @@ export interface FanSocket {
 export interface FanConnection {
   readonly socket: FanSocket;
   readonly matchId: string;
-  // The client's ?since=, stored but not used yet: the reconnect replay (replay.ts) reads it.
+  // The client's ?since=: the reconnect replay (replay.ts) sends the balls after it.
   readonly since: number | null;
   // Set false when a ping goes out, back to true when the pong comes in (connection.ts).
   alive: boolean;
   // The highest seq sent to this fan; 0 = none yet. The replay deduplicates with it.
   lastSentSeq: number;
+  // True while replay.ts sends the backlog; live balls wait in buffer meanwhile.
+  replaying: boolean;
+  buffer: { seq: number; frame: string }[];
 }
 
 export function createFanConnection(
@@ -33,7 +36,7 @@ export function createFanConnection(
   matchId: string,
   since: number | null,
 ): FanConnection {
-  return { socket, matchId, since, alive: true, lastSentSeq: 0 };
+  return { socket, matchId, since, alive: true, lastSentSeq: 0, replaying: false, buffer: [] };
 }
 
 // The contract's ball message: {"type":"ball","seq":...,...Ball,"sentAt":...}, built once per
@@ -62,12 +65,17 @@ export const HEARTBEAT_MS = 30_000;
 // at most about 150 balls) stays well below it.
 export const MAX_BUFFERED_BYTES = 256 * 1024;
 
+// Live balls held for one fan while its replay runs. A replay takes well under a second, so
+// 1000 balls (about 40 minutes of play) means it is stuck: drop the fan, it reconnects.
+export const MAX_REPLAY_BUFFER = 1000;
+
 // A server -> client message other than a ball: a JSON object whose "type" names it.
 export type OutgoingMessage = { readonly type: string } & Readonly<Record<string, unknown>>;
 
 export interface HubOptions {
   heartbeatMs?: number;
   maxBufferedBytes?: number;
+  maxReplayBuffer?: number;
 }
 
 export interface Hub {
@@ -95,6 +103,7 @@ export interface Hub {
 export function createHub({
   heartbeatMs = HEARTBEAT_MS,
   maxBufferedBytes = MAX_BUFFERED_BYTES,
+  maxReplayBuffer = MAX_REPLAY_BUFFER,
 }: HubOptions = {}): Hub {
   const rooms = new Map<string, Set<FanConnection>>();
   let timer: NodeJS.Timeout | undefined;
@@ -165,6 +174,15 @@ export function createHub({
     const frame = ballFrame(ball);
     // A copy, because send() can drop a fan, which removes it from the room.
     for (const connection of [...room]) {
+      if (connection.replaying) {
+        // replay.ts flushes this when the backlog is sent.
+        if (connection.buffer.length >= maxReplayBuffer) {
+          drop(connection, 'replay buffer full');
+          continue;
+        }
+        connection.buffer.push({ seq: ball.seq, frame });
+        continue;
+      }
       send(connection, ball.seq, frame);
     }
   }

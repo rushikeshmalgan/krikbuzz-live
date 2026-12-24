@@ -141,6 +141,46 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       expect(outsider.messages).toEqual([]);
     });
 
+    it('replays the balls a reconnecting fan missed (seq > since), then sends the live ones, each once and in order', async () => {
+      const { server, simulator } = await serve();
+      // Six balls while the fan was away.
+      for (let i = 0; i < 6; i += 1) {
+        await simulator.tick();
+      }
+
+      // It had seen up to ball 3, so it reconnects with since=3.
+      const back = fan(server.port, 'matchId=demo&since=3');
+      await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
+      // Two live balls at once: they may come while the replay is still sending the backlog.
+      await simulator.tick();
+      await simulator.tick();
+
+      // Only ball frames: an over that ends now also sends over_scored and leaderboard.
+      const ballFrames = () =>
+        back.messages
+          .map((message) => JSON.parse(message.text) as { type: string; seq: number })
+          .filter((frame) => frame.type === 'ball');
+      await vi.waitFor(() => expect(ballFrames()).toHaveLength(5));
+      expect(ballFrames().map((frame) => frame.seq)).toEqual([4, 5, 6, 7, 8]);
+
+      // Each is the REST ball plus "type" and sentAt, the replayed ones like the live ones.
+      const response = await fetch(
+        `http://127.0.0.1:${server.port}/api/matches/demo/balls?since=3`,
+      );
+      const { balls } = (await response.json()) as { balls: object[] };
+      expect(ballFrames()).toEqual(
+        balls.map((ball) => ({
+          type: 'ball',
+          ...ball,
+          sentAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) as unknown,
+        })),
+      );
+
+      // And no ball comes twice later on (from the replay's buffer).
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(ballFrames()).toHaveLength(5);
+    });
+
     it('exposes the fan count per match, which falls when fans leave', async () => {
       const { server } = await serve();
       const first = fan(server.port, 'matchId=demo');

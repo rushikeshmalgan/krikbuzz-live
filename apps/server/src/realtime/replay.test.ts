@@ -1,0 +1,160 @@
+// The reconnect replay with a real hub, fake sockets and a fake pool: no database. The fake
+// pool can broadcast a live ball while a query is "in flight", which is the race the
+// buffer exists for.
+import type { Pool } from 'pg';
+import { describe, expect, it } from 'vitest';
+import { toBall, type BallRow } from '../matches/views.js';
+import { createFanConnection, createHub, type FanSocket, type Hub } from './hub.js';
+import { createReplay } from './replay.js';
+
+const OPEN = 1;
+const CLOSED = 3;
+
+class FakeSocket implements FanSocket {
+  readyState = OPEN;
+  bufferedAmount = 0;
+  sent: string[] = [];
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  ping(): void {}
+  terminate(): void {
+    this.readyState = CLOSED;
+  }
+  seqs(): number[] {
+    return this.sent.map((frame) => (JSON.parse(frame) as { seq: number }).seq);
+  }
+}
+
+function row(seq: number): BallRow {
+  return {
+    match_id: 'demo',
+    seq: String(seq),
+    cycle: 1,
+    innings: 1,
+    over_no: 1,
+    ball_in_over: 1,
+    legal: true,
+    runs: 1,
+    extras: 0,
+    extra_type: null,
+    wicket: false,
+    batter: 'A',
+    bowler: 'B',
+    score_runs: seq,
+    score_wkts: 0,
+    commentary: null,
+    commentary_source: 'template',
+    created_at: new Date('2026-12-24T00:00:00Z'),
+  };
+}
+
+// stored: balls in the database. duringQuery: runs inside the first query, before it answers.
+function fakePool(stored: number[], duringQuery?: () => void) {
+  let lastSeq = stored.length === 0 ? 0 : Math.max(...stored);
+  let first = true;
+  const pool = {
+    query(sql: string, params: unknown[]) {
+      if (first) {
+        first = false;
+        duringQuery?.();
+      }
+      if (sql.includes('FROM matches')) {
+        return Promise.resolve({ rows: [{ last_seq: String(lastSeq) }] });
+      }
+      const [, after, upTo] = params as [string, number, number];
+      const rows = stored.filter((s) => s > after && s <= upTo).sort((a, b) => a - b);
+      return Promise.resolve({ rows: rows.map(row) });
+    },
+  };
+  return {
+    pool: pool as unknown as Pool,
+    commit(seq: number) {
+      stored.push(seq);
+      lastSeq = seq;
+    },
+  };
+}
+
+function setup(stored: number[], since: number | null, duringQuery?: (hub: Hub) => void) {
+  const hub = createHub();
+  const socket = new FakeSocket();
+  const connection = createFanConnection(socket, 'demo', since);
+  const db = fakePool(stored, () => duringQuery?.(hub));
+  hub.join(connection);
+  const replay = createReplay(db.pool, hub);
+  return { hub, socket, connection, db, run: () => replay(connection, 'demo', since) };
+}
+
+// A live ball as the simulator produces it: commit, then broadcast.
+function live(hub: Hub, db: { commit(seq: number): void }, seq: number): void {
+  db.commit(seq);
+  hub.broadcastBall(toBall(row(seq)));
+}
+
+describe('replay', () => {
+  it('sends the missed balls in order, then goes live', async () => {
+    const t = setup([41, 42, 43, 44, 45], 42);
+    await t.run();
+    expect(t.socket.seqs()).toEqual([43, 44, 45]);
+    expect(t.connection.replaying).toBe(false);
+
+    live(t.hub, t.db, 46);
+    expect(t.socket.seqs()).toEqual([43, 44, 45, 46]);
+  });
+
+  it('a ball committed during the replay arrives once, after the backlog', async () => {
+    const holder: { db?: ReturnType<typeof fakePool> } = {};
+    const t = setup([42, 43, 44, 45], 42, (hub) => {
+      // 46 commits and is broadcast before the high-water read answers: it is in both
+      // the database read and the buffer.
+      if (holder.db) live(hub, holder.db, 46);
+    });
+    holder.db = t.db;
+    await t.run();
+    expect(t.socket.seqs()).toEqual([43, 44, 45, 46]);
+  });
+
+  it('since = null: live only, no queries sent to the fan', async () => {
+    const t = setup([1, 2, 3], null);
+    await t.run();
+    expect(t.socket.sent).toEqual([]);
+    live(t.hub, t.db, 4);
+    expect(t.socket.seqs()).toEqual([4]);
+  });
+
+  it('since at or ahead of the latest ball: nothing replayed', async () => {
+    const t = setup([1, 2, 3], 99);
+    await t.run();
+    expect(t.socket.sent).toEqual([]);
+    expect(t.connection.replaying).toBe(false);
+  });
+
+  it('since older than the retained history starts at the oldest ball kept', async () => {
+    const t = setup([100, 101, 102], 5);
+    await t.run();
+    expect(t.socket.seqs()).toEqual([100, 101, 102]);
+  });
+
+  it('a fan whose replay buffer fills up is dropped', () => {
+    const hub = createHub({ maxReplayBuffer: 2 });
+    const socket = new FakeSocket();
+    const connection = createFanConnection(socket, 'demo', 0);
+    hub.join(connection);
+    connection.replaying = true;
+    hub.broadcastBall(toBall(row(1)));
+    hub.broadcastBall(toBall(row(2)));
+    hub.broadcastBall(toBall(row(3)));
+    expect(socket.readyState).toBe(CLOSED);
+    expect(hub.fanCount('demo')).toBe(0);
+  });
+
+  it('a fan dropped mid-replay stops the replay and clears its buffer', async () => {
+    const t = setup([1, 2, 3], 0);
+    t.socket.terminate();
+    await t.run();
+    expect(t.socket.sent).toEqual([]);
+    expect(t.connection.buffer).toEqual([]);
+    expect(t.connection.replaying).toBe(false);
+  });
+});

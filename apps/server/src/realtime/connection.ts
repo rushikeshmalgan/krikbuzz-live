@@ -7,7 +7,7 @@ import { WebSocket } from 'ws';
 import { errorLabel } from '../log.js';
 import { createFanConnection, type FanConnection, type Hub } from './hub.js';
 import { parseWsParams } from './params.js';
-import { replayMissed } from './replay.js';
+import { createReplay } from './replay.js';
 
 export const CLOSE_BAD_PARAMS = 4000;
 export const CLOSE_UNKNOWN_MATCH = 4004;
@@ -22,7 +22,7 @@ export type ReplayFn = (
 export interface ConnectionHandlerOptions {
   pool: Pool;
   hub: Hub;
-  // Tests pass their own to see how it is called; the server uses replayMissed.
+  // Tests pass their own to see how it is called; the server uses createReplay(pool, hub).
   replay?: ReplayFn;
 }
 
@@ -36,7 +36,7 @@ function closeIfOpen(socket: WebSocket, code: number, reason: string): void {
 export function createConnectionHandler({
   pool,
   hub,
-  replay = replayMissed,
+  replay = createReplay(pool, hub),
 }: ConnectionHandlerOptions): (socket: WebSocket, request: IncomingMessage) => void {
   async function admit(socket: WebSocket, matchId: string, since: number | null): Promise<void> {
     // A primary-key lookup: is there such a match?

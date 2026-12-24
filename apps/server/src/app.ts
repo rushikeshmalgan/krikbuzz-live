@@ -1,21 +1,40 @@
 import express, { type Express } from 'express';
 import type { Pool } from 'pg';
+import { createAsker, type Asker } from './ai/ask.js';
+import { loadFacts } from './ai/facts.js';
+import { createAskRouter } from './ai/routes.js';
 import { createAuthRouter } from './auth/routes.js';
+import type { Moderator } from './chat/moderation.js';
+import { createChatRouter } from './chat/routes.js';
 import type { Config } from './config.js';
 import { cors } from './http/cors.js';
 import { errorHandler, notFound } from './http/errors.js';
 import { logProxyChain } from './http/proxy-chain.js';
 import { createMatchesRouter } from './matches/routes.js';
 import { createPredictionsRouter } from './predictions/routes.js';
+import type { Hub } from './realtime/hub.js';
 
 export interface AppDependencies {
   config: Config;
   pool: Pool;
+  // The WebSocket rooms: chat messages are broadcast through it.
+  hub: Hub;
+  // Chat moderation (the word list, later with the LLM; a fake in tests).
+  moderator: Moderator;
+  // Ask (T-015). server.ts passes one with the configured LLM; the default has none, so it
+  // answers simple questions from the facts and says AI is unavailable for the rest.
+  asker?: Asker;
 }
 
 // Builds the Express application: routes and middleware only.
 // It does not listen on a port; server.ts does that. This keeps it importable in tests.
-export function createApp({ config, pool }: AppDependencies): Express {
+export function createApp({
+  config,
+  pool,
+  hub,
+  moderator,
+  asker = createAsker({ loadFacts: (matchId) => loadFacts(pool, matchId), provider: null }),
+}: AppDependencies): Express {
   const app = express();
 
   // Don't advertise "X-Powered-By: Express" to every client.
@@ -47,6 +66,8 @@ export function createApp({ config, pool }: AppDependencies): Express {
   );
   app.use('/api/matches', createMatchesRouter({ pool, jwtSecret: config.jwtSecret }));
   app.use('/api/matches', createPredictionsRouter({ pool, jwtSecret: config.jwtSecret }));
+  app.use('/api/matches', createChatRouter({ pool, jwtSecret: config.jwtSecret, hub, moderator }));
+  app.use('/api/matches', createAskRouter({ jwtSecret: config.jwtSecret, asker }));
 
   // These two must stay last: unknown routes, then the single error formatter.
   app.use(notFound);

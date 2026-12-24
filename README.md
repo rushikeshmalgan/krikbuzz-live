@@ -1,5 +1,80 @@
 # Krikbuzz Live
 
-Real-time cricket match centre: a simulated live match ball by ball, over predictions, chat and a grounded AI assistant.
+A real-time cricket match centre. A simulated match is played ball by ball. Fans follow it live, predict each over's runs, climb a leaderboard and chat. They can also ask an AI assistant about the match, and it answers only from the match's own data.
 
-Full README (setup, env names, live link, test accounts) comes in T-019.
+Built for the AccioJob India AI Open, Round 2.
+
+## Live
+
+- Web app: https://krikbuzz-live-nine.vercel.app
+- API: https://krikbuzz-live-589s.onrender.com (health: `GET /api/health`)
+- Live feed: `wss://krikbuzz-live-589s.onrender.com/ws?matchId=demo`. Add `&since=<seq>` to get the balls after that seq first, then the live ones.
+
+## Test logins
+
+- Fan: sign up in the web app with any email, a name and a password of at least 8 characters, or use `POST /api/auth/signup`.
+- Admin (can start, stop and reset the match with `POST /api/matches/demo/simulate`): _to be added by the author before submission._
+
+## Feature status (24 Dec 2026)
+
+| Feature                                                                                                                   | Status                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sign up, log in, JWT, fan and admin roles, auth rate limit                                                                | Live                                                                                                                                                                                                         |
+| Simulated match, match list, ball feed with `since`                                                                       | Live                                                                                                                                                                                                         |
+| WebSocket feed: a room per match, broadcast after the database commit, heartbeat, slow fans dropped                       | Live. In the latest load test (24 Dec, 10:52 IST), all 50 clients got every ball in order, at most 366 ms after it was bowled                                                                                |
+| Reconnect replay: a fan that reconnects with `since` gets the balls it missed, then the live ones, each once and in order | Live (24 Dec)                                                                                                                                                                                                |
+| Over predictions (0–5, 6–10 or 11+ runs; closed once the over's first ball is bowled), scoring, leaderboard               | Live                                                                                                                                                                                                         |
+| Chat with a rate limit and word-list moderation                                                                           | Live. The LLM moderator (T-013) is not wired in yet                                                                                                                                                          |
+| AI commentary on every ball while fans watch (within a daily budget), and grounded Ask (`POST /api/matches/:id/ask`)      | Built and tested with a fake LLM; live once the API key is set on Render. Without a key, or once the day's budget is used up, commentary uses template lines, and Ask answers score questions from templates |
+| Web app: live score and commentary, accounts, predictions and leaderboard, chat                                           | Live. No Ask panel yet                                                                                                                                                                                       |
+| Not done yet                                                                                                              | Contract tests against the live link (T-018), the 200-client load test (T-020), the innings summary (T-021), a bonus feature (T-022), `ARCHITECTURE.md` at the repo root (T-019)                             |
+
+## Run it locally
+
+Needs Node 22 (`>=22.12 <23`) and Postgres.
+
+1. `npm ci`
+2. Copy `.env.example` to `.env` in the repo root and fill it in (names below). For the web app, put the `NEXT_PUBLIC_*` values in `apps/web/.env.local`.
+3. `npm run migrate`, then `npm run seed`. The seed creates the demo match and the admin user, and is safe to run again.
+4. `npm run dev`: the API and WebSocket on port 4000, the web app on port 3000.
+
+Point `DATABASE_URL` at a local database: the server's simulator bowls balls into whichever database it is given. `SIM_ENABLED=false` turns the simulator off.
+
+## Environment
+
+`.env.example` lists every name with a comment and no values.
+
+| Name                                        | Meaning                                                                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                              | Postgres connection string (required)                                                                                           |
+| `JWT_SECRET`                                | At least 32 random characters (required)                                                                                        |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | The seeded admin; the password has at least 8 characters (required)                                                             |
+| `CORS_ORIGIN`                               | Comma-separated web origins, e.g. `http://localhost:3000` (required)                                                            |
+| `PORT`                                      | Default 4000                                                                                                                    |
+| `TRUST_PROXY_HOPS`                          | Proxies in front of the server, default 1; 0 locally                                                                            |
+| `AUTH_RATE_LIMIT_MAX`                       | Signups and logins per IP per minute, default 120                                                                               |
+| `SIM_INTERVAL_MS`, `SIM_ENABLED`            | The simulator: milliseconds between balls (default 2500), and on or off (default on)                                            |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`  | The AI: `groq` or `gemini`. Set all three or none; without a key the server uses templates                                      |
+| `LLM_DAILY_BUDGET`                          | AI commentary calls per UTC day, default 300 (at a ball every 2.5 s, about 12.5 minutes of watching); 0 turns AI commentary off |
+| `LOG_PROXY_CHAIN`                           | Temporary deploy diagnostic, default false                                                                                      |
+| `TEST_DATABASE_URL`                         | Tests only: a local database whose name ends in `_test`. The tests wipe it                                                      |
+| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | Web app: the API's base URL, and the WebSocket URL ending in `/ws`                                                              |
+
+## Checks
+
+- `npm test` runs the server and web tests. Tests that need Postgres use `TEST_DATABASE_URL`, and are reported as skipped without it. On 24 Dec: server 54 files and 739 tests, web 5 files and 34 tests, all passing.
+- `npm run typecheck`, `npm run lint` (ESLint and Prettier), `npm run build`.
+- Load test: `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo 50`
+- Smoke test of a deployment: `npx tsx apps/server/src/scripts/smoke.ts https://<api-host> --origin https://<web-origin>`
+
+## Docs
+
+- [PRD](docs/PRD.md): what and why.
+- [API spec](docs/API_SPEC.md): endpoints, WebSocket messages and the reconnect replay.
+- [DB schema](docs/DB_SCHEMA.md): tables and constraints.
+- [Architecture](docs/ARCHITECTURE.md): how it works, and the decision log.
+- [Tasks](docs/TASKS.md): the work, one task at a time.
+
+## AI usage
+
+How AI tools were used to build this, day by day: [docs/AI_USAGE.md](docs/AI_USAGE.md).

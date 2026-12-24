@@ -13,7 +13,8 @@ How I used AI tools to build Krikbuzz Live, day by day. The brief allows any AI 
 
 - I wrote the spec pack first (PRD, API spec, DB schema, architecture, tasks) with Claude's help, then built one task at a time.
 - Each task was built test-first by Claude Code. I read its report, checked test counts and decisions, and only then approved the commit and push.
-- Design decisions were mine: 1-based overs, 5 overs per innings, a `cycle` column for the looping match, seq that never resets, over scoring in the same transaction as the over's last ball, prediction locking with `SELECT ... FOR SHARE`, and retention of 2 cycles.
+- Design decisions were mine: 1-based overs, 5 overs per innings, a `cycle` column for the looping match, seq that never resets, over scoring in the same transaction as the over's last ball, and retention of 2 cycles.
+- I designed the FOR SHARE lock; Claude Code wrote it and its race tests; I reviewed them.
 - Secrets never go in the repo. A secret scan is part of every commit check.
 
 ## Log
@@ -31,7 +32,10 @@ How I used AI tools to build Krikbuzz Live, day by day. The brief allows any AI 
 - Deployed: server on Render, web app on Vercel, database on Supabase. All smoke checks pass on the live link.
 - T-005 simulator and matches endpoints built by Claude Code (296 tests). I checked the live data for correct overs, run rate, targets and strike rotation.
 - Switched the line-ups to invented players, so the app never shows made-up performances for real cricketers; added template commentary on every ball.
-- <!-- add: WebSocket hub, and the reconnect replay I write myself -->
+- <!-- add: WebSocket hub -->
+
+### 24 Dec (Thu)
+- Reconnect replay (replay.ts, hub buffering): written by Claude in chat from the design in the replay.ts comment; I reviewed it and applied it.
 
 ## What I'd tell a reviewer
 

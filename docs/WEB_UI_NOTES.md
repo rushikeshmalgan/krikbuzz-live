@@ -10,7 +10,8 @@
 
 ## 2. Change log
 
-- 2026-12-24 · `HEAD` · Removed reconnect GETs now that the server replays missed balls. Count unique recovered deliveries and apply AI lines only to balls already present.
+- 2026-12-24 · `HEAD` · Merged `origin/main` at `b8c848a` to test against server replay, performance fixes, AI on every ball and the daytime stadium illustration.
+- 2026-12-24 · `755d9c8` · Removed reconnect GETs now that the server replays missed balls. Count unique recovered deliveries and apply AI lines only to balls already present.
 - 2026-12-24 · `d5ca528` · Added a dark stadium palette and a theme switch on every tab so fans can change the colours without interrupting play.
 - 2026-12-24 · `26ee6f5` · Separated production TypeScript inputs from Vitest tests after Vercel failed with TS2307. The workspace typecheck still covers tests.
 - 2026-12-24 · `8e8ff88` · Switched to a light printed scorecard palette for daylight reading. Ink boundaries and red wickets make the two events easy to distinguish.
@@ -59,7 +60,7 @@ Paths relative to `apps/web/`.
 
 ## 4. Data flow
 
-Server references use `apps/server/src/` and `docs/API_SPEC.md` at `6d41ea9` on `origin/main`. Verify with a backend containing replay commit `7c51ec4`. The backend in this branch predates replay and chat.
+Server references use `apps/server/src/` and `docs/API_SPEC.md` in this checkout, including replay commit `7c51ec4`.
 
 **Startup** — Fetch both endpoints in parallel without caching, then open the socket. Each REST request times out after 15 seconds. Match Retry starts a fresh subscription.
 
@@ -163,7 +164,7 @@ After pushing `web-ui`, check the Vercel preview for that exact commit. Producti
 
 In a fresh browser profile, check that the first load matches the device theme. Toggle with Enter, switch tabs, open the sign-in sheet and reload. The selected theme should remain. Changing themes while composing a message or selecting a prediction should preserve that input.
 
-For the backend, use `6d41ea9` or the merged tree. Use a fresh local PostgreSQL database, generated development credentials and a local web origin allowed by CORS. See `apps/server/src/config.ts` for required variables. With a private ignored server environment configured, run these scripts from that root.
+Use the backend in this checkout with a fresh local PostgreSQL database, generated development credentials and a local web origin allowed by CORS. See `apps/server/src/config.ts` for required variables. With a private ignored server environment configured, run these scripts from that root.
 
 ```sh
 npm run migrate

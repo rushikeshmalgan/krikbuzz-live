@@ -1,9 +1,14 @@
-import type { Request, RequestHandler } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { AppError } from '../http/errors.js';
 import type { SlidingWindowLimiter } from './limiter.js';
 
-// Express middleware around a limiter: refused requests get 429 RATE_LIMITED
-// and a Retry-After header (seconds), and never reach the route handler.
+// The answer to a refused request: 429 RATE_LIMITED, with a Retry-After header (seconds).
+function tooManyRequests(res: Response, retryAfterSeconds: number): AppError {
+  res.set('Retry-After', String(retryAfterSeconds));
+  return new AppError(429, 'RATE_LIMITED', 'Too many requests, please try again later');
+}
+
+// Express middleware around a limiter: refused requests never reach the route handler.
 export function rateLimit({
   limiter,
   key,
@@ -17,7 +22,23 @@ export function rateLimit({
       next();
       return;
     }
-    res.set('Retry-After', String(decision.retryAfterSeconds));
-    next(new AppError(429, 'RATE_LIMITED', 'Too many requests, please try again later'));
+    next(tooManyRequests(res, decision.retryAfterSeconds));
   };
+}
+
+// The same check called inside a route handler, for a route that must validate the body
+// before counting (chat: a 400 comes before a 429). Throws the 429.
+export function enforceRateLimit({
+  limiter,
+  key,
+  res,
+}: {
+  limiter: SlidingWindowLimiter;
+  key: string;
+  res: Response;
+}): void {
+  const decision = limiter.hit(key);
+  if (!decision.allowed) {
+    throw tooManyRequests(res, decision.retryAfterSeconds);
+  }
 }

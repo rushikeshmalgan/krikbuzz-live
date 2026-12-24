@@ -2,7 +2,7 @@
 
 > Paths, field names and response shapes required by the brief are marked **[contract]**: never rename them. Anything else is ours and may change. Where the brief gives a shape, it is copied here exactly.
 
-> **Status (v3, 22 Dec; T-005, template commentary, the WebSocket hub and `sentAt` built 23 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
+> **Status (v3, 22 Dec; T-005, template commentary, the WebSocket hub and `sentAt` built 23 Dec; AI commentary and Ask built 24 Dec):** compared with the official brief (`docs/BRIEF.local.md`, git-ignored). The brief fixes only: the paths and methods below, the request bodies `{ email, password, name }`, `{ email, password }`, `{ innings, over, bucket }`, `{ text }`, `{ question }`, the responses `{ "status": "ok" }`, `{ "token", "user" }`, `{ "balls": [...] }` (every ball after `since`) and `{ "answer" }`, a list for `GET /api/matches`, admin-only simulate, Bearer auth, HTTP 422 for moderated chat, and the WebSocket path with `"type": "ball"` and an increasing integer `"seq"`. Everything else (other status codes, other response shapes, limits) is ours; where an automated test could depend on it, it is marked **ASSUMPTION**.
 
 **Base:** `https://<backend-host>`. JSON everywhere. Auth: `Authorization: Bearer <jwt>`.
 
@@ -10,7 +10,7 @@
 ```json
 { "error": { "code": "VALIDATION_ERROR", "message": "Password must be at least 8 characters" } }
 ```
-Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_REJECTED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only 422 for moderated chat; the other status codes are ours (ASSUMPTION: standard HTTP meanings).
+Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_BLOCKED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only the status 422 for moderated chat (the code names are ours: `MESSAGE_BLOCKED` since 23 Dec); the other status codes are ours (ASSUMPTION: standard HTTP meanings).
 
 **Match status values:** `"live" | "stopped"`, the same in the database, the matches list and the simulate response.
 
@@ -85,17 +85,20 @@ Field rules:
 - `batter` and `bowler` are invented players (no real cricketer's name: the simulator makes up every run and wicket).
 - `commentary` is a template line written **with the ball**, so every ball has commentary from the start, and `commentarySource` is `"template"` (decided 23 Dec). The last ball of an innings also gives the total and the target; the last ball of a match gives the result.
 - While at least one fan is connected to the match, T-014 asks the LLM for an AI line **after** the ball is broadcast (it never delays the ball), replaces the stored line and sets `commentarySource` to `"ai"`; the WebSocket `commentary` message sends the new line. If the LLM fails, the template line stays.
+  - For every ball while at least one fan of the match is connected (24 Dec; big moments only before).
+  - At most `LLM_DAILY_BUDGET` calls per UTC day (default 300: at a ball every 2.5 s, about 12.5 minutes of watching). After that, template lines only until the next day, and fans are sent no other message.
+  - The LLM gets 3 s. A line with a number that isn't in the ball's facts, a player who isn't in the match or a predicted winner is thrown away (the template line stays).
 - `commentary` and `commentarySource` are both `null` only for balls stored before migration 002 (23 Dec).
 - `createdAt` is when the ball was bowled, on the server's clock (ISO 8601 in UTC, with milliseconds).
 
 ### WebSocket /ws?matchId=<id>&since=<seq>  **[contract]**  (FR-RT-01..04, brief M3)
 Auth: none to watch.
-Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` is read and stored but not used until the replay is built (below).
+Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` drives the replay (below).
 Server → client messages:
 - `{ "type": "ball", "seq": 1042, ...Ball, "sentAt": "2026-12-22T10:00:00.064Z" }` **[contract: type + integer seq]**
   - `sentAt` (ours, 23 Dec): when the server sent the message, on its own clock, in the same format as `createdAt`. It is built once per ball, so every fan of the match gets the same value. `sentAt` minus `createdAt` is the server's share of the delay, measured on one clock. A replayed ball gets the time of the replay. REST balls have no `sentAt`.
-- `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line)
-- `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }`
+- `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line, once the new line is stored; it may arrive after later balls, so `seq` says which ball it belongs to)
+- `{ "type": "chat", "id", "user": { "id", "name" }, "text", "createdAt" }` (sent to the match's fans once the message is stored: the same object as the POST's `message`; never for a blocked message)
 - `{ "type": "over_scored", "innings", "over", "runs", "bucket" }` (`runs` includes extras; also sent for a partial over when an innings ends mid-over)
 - `{ "type": "leaderboard", "leaderboard": [ ... ] }` (ours, T-010): sent after each `over_scored`, with the same entries as `GET /api/matches/:id/leaderboard`. It needs one more query, so it follows a moment later; if that query fails, it is not sent and fans keep the previous leaderboard.
 
@@ -105,13 +108,17 @@ Replay on connect (missed balls since `since`, then live):
 3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none).
 4. Flush the buffered balls in seq order, skipping any seq already sent (deduplicate), then switch the socket to live mode.
 
-**Status (23 Dec):** not built yet (T-007, YOU; design in `apps/server/src/realtime/replay.ts`). Until then a fan gets live balls from the moment it joins.
+**Status (24 Dec):** built (T-007: `apps/server/src/realtime/replay.ts`, with the buffering in `hub.ts`). Decisions:
+- No `since`: live only, nothing is replayed (a first visit).
+- `since` at or above the latest ball (e.g. a client that saw the database before a reset): nothing is replayed; the fan goes live.
+- `since` older than the oldest retained ball: the replay starts at the oldest ball kept.
+- More than 1000 live balls buffered during a replay: the fan is dropped (the socket is terminated, so the client sees 1006) and reconnects.
 
 Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed.
 Historical gaps caused by retention are allowed (if `since` is older than the oldest retained ball, replay starts there). Gaps or duplicates within retained replay and live delivery are not.
 Close codes: 4004 unknown match, 4000 bad params.
 - Reasons (ours): 4000 `matchId is required`, `matchId must be given once` or `since must be a non-negative integer`; 4004 `Unknown match`.
-- 1011 `Server error` (ours): the database could not answer the match check (later also: the replay failed). The client may reconnect.
+- 1011 `Server error` (ours): the database could not answer the match check or the replay. The client may reconnect.
 - The query and the match are checked after the handshake, so these refusals are close codes, never HTTP errors. Only a path other than `/ws` gets HTTP 404.
 
 Connection rules (ours):
@@ -139,14 +146,24 @@ Points accumulate across all cycles of the match. Rules (ours, 23 Dec):
 
 ### POST /api/matches/:id/chat  **[contract]**  (FR-CHAT-01..03, brief M5)
 Auth: fan or admin
-Request: `{ "text": string (1–280) }`
-Success: 201 `{ "message": { "id", "user": { "id", "name" }, "text", "createdAt" } }` (shape ours)
-Errors: 400, 401, 404, 422 MESSAGE_REJECTED (brief: moderation blocks abuse with 422), 429 RATE_LIMITED (add a `Retry-After` header)
-Side effects: insert chat_messages, broadcast `type: "chat"`
-Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), checked before moderation
+Request: `{ "text": string }`: trimmed first, then 1–280 characters (ours: counted as Unicode code points, as the database counts them, so an emoji is one); no NUL character.
+Success: 201 `{ "message": { "id", "user": { "id", "name" }, "text", "createdAt" } }` (shape ours: `id` an integer, `text` as stored (trimmed), `createdAt` ISO 8601 in UTC with milliseconds)
+Errors (ours, 23 Dec), checked in this order:
+1. 401 UNAUTHORIZED: no token, an invalid one, or a valid token whose user no longer exists.
+2. 400 VALIDATION_ERROR: the body. (A body that isn't valid JSON is refused with 400 before the token is checked, as on every route.)
+3. 429 RATE_LIMITED, with a `Retry-After` header (seconds).
+4. 422 MESSAGE_BLOCKED (brief: moderation blocks abuse with HTTP 422; the code is ours).
+5. 404 NOT_FOUND: an unknown match, found when the message is stored, so a flood of messages is refused before any database work.
 
-### GET /api/matches/:id/chat?limit=50  (ours)
-Auth: none. Success: 200 `{ "messages": [...] }` newest last.
+Side effects: insert into chat_messages, then broadcast `type: "chat"` to the match's fans. A blocked message is neither stored nor broadcast.
+Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), a sliding window in the server's memory. Every attempt that passes the body check counts, including one that moderation then blocks or whose match doesn't exist. An attempt refused with 429 doesn't count, so waiting `Retry-After` seconds is always enough.
+Moderation: a word list now (`chat/word-list.ts`). T-013 adds an LLM check after it, with a 3 s timeout; if the LLM is slow or down, the word list's answer stands.
+
+### GET /api/matches/:id/chat?limit=50  (ours, 23 Dec: for the chat panel)
+Auth: none.
+Query: `limit` is optional: digits only, 1–100, default 50, given once.
+Success: 200 `{ "messages": [ ... ] }`: the match's most recent `limit` messages, **newest last**, each the same object as the POST's `message`; `[]` if there are none.
+Errors: 400 VALIDATION_ERROR (a bad `limit`), 404 NOT_FOUND (unknown match)
 
 ### POST /api/matches/:id/ask  **[contract]**  (FR-AI-02..04, brief M6b)
 Auth: fan or admin
@@ -155,6 +172,14 @@ Success: 200 `{ "answer": "..." }`
 Errors: 400, 401, 404, 429 RATE_LIMITED
 Rate limit (ours): 5 requests/minute per authenticated user
 Notes: on LLM failure or timeout (8 s), still 200 with an honest fallback answer.
+
+Details (ours, built 24 Dec):
+- Checks in this order: 401 UNAUTHORIZED, 400 VALIDATION_ERROR (`question` is trimmed first; `question must be a string`, `question must be 1–300 characters`, counted in Unicode characters), 429 RATE_LIMITED with `Retry-After` (an invalid body doesn't count against the 5), 404 NOT_FOUND (`Match not found`), then 200.
+- The answer uses only facts read with SQL for the match's current cycle: the score, overs, run rate, target and required rate, the last 12 balls, the batters' and bowlers' totals, who is at the crease, and both line-ups.
+- Refused without an LLM call, still 200: a question about who will win or how the match will end, and a question about a player in neither line-up (`"V. Halbe is not playing in this match (India v Australia), so I have no facts about them."`).
+- An LLM answer with a number that isn't in the facts, a predicted winner or a player not in the match is replaced: `"Sorry, I couldn't answer that reliably from the match data."`, or the fixed answer below for a simple question.
+- Without an LLM (no `LLM_API_KEY`): simple questions about the score, overs, run rate or target get a fixed answer from the facts (`"Australia are 34/2 after 3.4 overs. The run rate is 9.27."`); anything else gets `"AI answers aren't available right now. I can still tell you the score, overs, run rate and target."`
+- Timeout: `"Sorry, I couldn't get an answer in time. Please try again."`; LLM error: `"Sorry, AI answers aren't working right now. Please try again later."` (for a simple question, the fixed answer instead).
 
 ### POST /api/matches/:id/simulate  **[contract: path, admin only]**  (FR-SIM-05)
 Auth: admin only (401 without a valid token, 403 for fans)

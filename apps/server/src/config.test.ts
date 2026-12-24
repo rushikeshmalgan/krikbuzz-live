@@ -43,6 +43,7 @@ describe('loadConfig', () => {
       authRateLimitMax: 120,
       simulator: { enabled: true, intervalMs: 2500 },
       llm: null,
+      llmDailyBudget: 300,
     });
   });
 
@@ -93,6 +94,9 @@ describe('loadConfig', () => {
     ['SIM_INTERVAL_MS', '3001'],
     ['SIM_INTERVAL_MS', '2.5'],
     ['SIM_ENABLED', 'sometimes'],
+    ['LLM_DAILY_BUDGET', '-1'],
+    ['LLM_DAILY_BUDGET', 'ten'],
+    ['LLM_DAILY_BUDGET', '2.5'],
   ])('rejects an invalid %s (%s)', (name, value) => {
     expect(configErrorFor(withEnv({ [name]: value }))).toContain(name);
   });
@@ -126,6 +130,13 @@ describe('LLM settings', () => {
 
     expect(message).toContain('LLM_PROVIDER');
     expect(message).toContain('LLM_MODEL');
+  });
+
+  it('reads LLM_DAILY_BUDGET (AI commentary calls per day); the default is 300', () => {
+    expect(loadConfig(validEnv).llmDailyBudget).toBe(300);
+    expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '50' })).llmDailyBudget).toBe(50);
+    // 0 keeps every ball on its template line, even with a key.
+    expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '0' })).llmDailyBudget).toBe(0);
   });
 });
 

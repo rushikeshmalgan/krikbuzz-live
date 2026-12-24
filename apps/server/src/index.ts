@@ -9,7 +9,7 @@ const server = await startServer(config);
 console.log(`Server listening on port ${server.port}, all IPv4 interfaces (WebSocket at /ws)`);
 console.log(
   config.llm
-    ? `LLM: ${config.llm.provider} / ${config.llm.model}`
+    ? `LLM: ${config.llm.provider} / ${config.llm.model} (AI commentary: at most ${config.llmDailyBudget} calls a day)`
     : 'LLM: not configured, using template fallbacks',
 );
 

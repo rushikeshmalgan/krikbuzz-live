@@ -55,9 +55,11 @@ const USER_EXISTS = 'predictions_user_id_fkey';
 // ball and could save the prediction after the ball. FOR KEY SHARE would not do either: it
 // doesn't conflict with an UPDATE that leaves the key alone, so the ball would not wait in the
 // first case (the match_id foreign key check takes exactly that weaker lock, so it is no help).
-// The simulator's locked path (SELECT ... FOR UPDATE, then the same statement) and /simulate
-// conflict with FOR SHARE the same way. FOR SHARE locks don't conflict with each other, so
-// predictions run side by side; a ball waits only for the predictions already holding the row.
+// The simulator's locked path (SELECT ... FOR UPDATE, then the same statement), the statement
+// that stores an over's last ball with its scoring (score-over.ts: the same UPDATE first) and
+// /simulate conflict with FOR SHARE the same way. FOR SHARE locks don't conflict with each
+// other, so predictions run side by side; a ball waits only for the predictions already
+// holding the row.
 async function insertUnderShareLock(
   client: PoolClient,
   input: PredictionInput,
