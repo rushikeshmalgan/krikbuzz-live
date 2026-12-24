@@ -10,7 +10,8 @@
 
 ## 2. Change log
 
-- 2026-12-24 · `HEAD` · Merged `origin/main` at `b8c848a` to test against server replay, performance fixes, AI on every ball and the daytime stadium illustration.
+- 2026-12-24 · `HEAD` · Synced with `9ef0178` after PR #4 put the web replay client on main. The application files were identical.
+- 2026-12-24 · `c20fe4c` · Merged `origin/main` at `b8c848a` to test against server replay, performance fixes, AI on every ball and the daytime stadium illustration.
 - 2026-12-24 · `755d9c8` · Removed reconnect GETs now that the server replays missed balls. Count unique recovered deliveries and apply AI lines only to balls already present.
 - 2026-12-24 · `d5ca528` · Added a dark stadium palette and a theme switch on every tab so fans can change the colours without interrupting play.
 - 2026-12-24 · `26ee6f5` · Separated production TypeScript inputs from Vitest tests after Vercel failed with TS2307. The workspace typecheck still covers tests.
