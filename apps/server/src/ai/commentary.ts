@@ -1,15 +1,17 @@
-// AI commentary (T-014, FR-AI-01). Every ball is stored with a template line; for a big moment,
-// while someone is watching, this asks the LLM for a livelier line and swaps it in.
+// AI commentary (T-014, FR-AI-01). Every ball is stored with a template line; while someone is
+// watching, this asks the LLM for a livelier line for every ball and swaps it in.
 //
-// The trade-offs (ARCHITECTURE decision log):
-// - Big moments only: a wicket, a four, a six, the last ball of an over, the end of an innings
-//   and the result. About a third of the balls; the rest keep their template line.
+// The trade-offs (ARCHITECTURE decision log, row 28):
+// - Every ball (24 Dec; big moments only before): one call per ball, so 24 calls a minute
+//   while anyone watches.
 // - Only while at least one fan of the match is connected: nobody reads a line written for an
 //   empty room, and the simulator bowls all day.
-// - A daily budget (LLM_DAILY_BUDGET calls, default 300) so a free quota can't run out: when it
-//   is used up, templates only until the next UTC day.
-// - Fail open: the ball has already been stored and sent with its template line, so a slow,
-//   failing or misbehaving LLM costs nothing but the AI line. 3 s at most per call.
+// - A daily budget (LLM_DAILY_BUDGET calls, default 300) is the safety net, so a free quota
+//   can't run out: when it is used up, templates only until the next UTC day. At 24 calls a
+//   minute, 300 last about 12.5 minutes of watching.
+// - Fail open, silently: the ball has already been stored and sent with its template line, so
+//   a used-up budget or a slow, failing or misbehaving LLM costs nothing but the AI line, and
+//   fans are sent nothing else. 3 s at most per call.
 // - Never in the ball's path: onBall is a simulator listener, registered after the ball
 //   broadcast; it starts the call and returns at once, so the tick, the broadcast and the next
 //   ball never wait for the LLM.
@@ -37,22 +39,6 @@ export interface Commentator {
   // No new calls; cancels the calls in progress and waits for them to end. server.close()
   // calls it before closing the pool.
   stop(): Promise<void>;
-}
-
-export function isBigMoment({
-  ball,
-  overComplete,
-  inningsComplete,
-  matchComplete,
-}: BallEvent): boolean {
-  return (
-    ball.wicket ||
-    ball.runs === 4 ||
-    ball.runs === 6 ||
-    overComplete ||
-    inningsComplete ||
-    matchComplete
-  );
 }
 
 const SYSTEM = `You are a cricket commentator. Write one short line of live commentary, at most 25 words, for the ball described by the user.
@@ -159,7 +145,6 @@ export function createCommentator({
       if (
         provider === null ||
         cancel.signal.aborted ||
-        !isBigMoment(event) ||
         hub.fanCount(event.ball.matchId) === 0 ||
         !budget.take()
       ) {

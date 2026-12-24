@@ -152,12 +152,22 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       }));
     }
 
-    // Waits for every call in progress, so a test can check that nothing more happens.
+    // Waits for every call in progress, so a test can check that nothing more happens. It
+    // stops the commentator: a call still running is cancelled, and sends nothing.
     async function settle(): Promise<void> {
       await commentator?.stop();
     }
 
-    it('replaces a big moment template line with the AI line, stores it as "ai" and sends it with the ball seq', async () => {
+    // The seqs of the AI lines the fan was sent, in seq order (the calls can finish in any
+    // order: each one may wait for a database connection).
+    function commentarySeqs(): (number | undefined)[] {
+      return frames
+        .filter((frame) => frame.type === 'commentary')
+        .map((frame) => frame.seq)
+        .sort((a, b) => (a ?? 0) - (b ?? 0));
+    }
+
+    it('replaces the template line with the AI line, stores it as "ai" and sends it with the ball seq', async () => {
       watch('demo');
       const { provider } = echoingLlm();
       const simulator = setUp('demo', [four], { provider });
@@ -188,7 +198,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       expect(requests[0]?.system).toMatch(/one short line/i);
     });
 
-    it('asks only for big moments: wicket, four, six, the last ball of an over, innings end, result', async () => {
+    it('asks for every ball while a fan watches, not only the big moments', async () => {
       watch('tiny');
       const { provider, requests } = echoingLlm();
       // India (1 over): wicket, four, six, then three dots, the last one ending the over and the
@@ -198,17 +208,30 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       });
 
       await ticks(simulator, 9);
+      // Each AI line goes out with its ball's seq once its row is updated. Wait for them before
+      // settle(): stop() cancels, and a line stored after it is not sent.
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]), {
+        timeout: 3000,
+      });
       await settle();
 
-      expect(requests).toHaveLength(7);
-      const rows = await stored('tiny');
-      expect(rows.filter((row) => row.source === 'ai').map((row) => row.seq)).toEqual([
-        1, 2, 3, 6, 7, 8, 9,
-      ]);
-      expect(rows.filter((row) => row.source === 'template').map((row) => row.seq)).toEqual([4, 5]);
+      expect(requests).toHaveLength(9);
+      expect((await stored('tiny')).map((row) => row.source)).toEqual(Array<string>(9).fill('ai'));
     });
 
-    it("asks for an over's last ball even when nothing else happened on it (a dot)", async () => {
+    it('asks for an ordinary ball too: a dot and a single get AI lines', async () => {
+      watch('demo');
+      const { provider, requests } = echoingLlm();
+      const simulator = setUp('demo', [dot, one], { provider });
+
+      await ticks(simulator, 2);
+      await settle();
+
+      expect(requests).toHaveLength(2);
+      expect((await stored()).map((row) => row.source)).toEqual(['ai', 'ai']);
+    });
+
+    it('tells the LLM which ball ends the over, even a dot', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
       // Six dots in a 5-over match: the sixth ends the over, not the innings.
@@ -217,61 +240,56 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       await ticks(simulator, 6);
       await settle();
 
-      expect(requests).toHaveLength(1);
-      expect(requests[0]?.user).toContain('This ball ended over 1.');
-      expect((await stored()).map((row) => row.source)).toEqual([
-        'template',
-        'template',
-        'template',
-        'template',
-        'template',
-        'ai',
+      expect(requests).toHaveLength(6);
+      expect(requests.map((request) => request.user.includes('This ball ended over 1.'))).toEqual([
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
       ]);
-    });
-
-    it('leaves an ordinary ball on its template line without asking the LLM', async () => {
-      watch('demo');
-      const { provider, requests } = echoingLlm();
-      // Two ordinary balls, then a four: only the four is asked about.
-      const simulator = setUp('demo', [dot, one, four], { provider });
-
-      await ticks(simulator, 3);
-      await settle();
-
-      expect(requests).toHaveLength(1);
-      expect((await stored()).map((row) => row.source)).toEqual(['template', 'template', 'ai']);
     });
 
     it('asks only while at least one fan is watching the match', async () => {
       watch('other'); // a fan of another match does not count
       const { provider, requests } = echoingLlm();
       const budget = createDailyBudget({ limit: 300 });
-      const simulator = setUp('demo', [four, four], { provider, budget });
+      const simulator = setUp('demo', [dot, dot], { provider, budget });
 
       await simulator.tick();
       watch('demo');
       await simulator.tick();
       await settle();
 
-      // The first four had nobody watching: no call, no budget used.
+      // The first ball had nobody watching: no call, no budget used.
       expect(requests).toHaveLength(1);
       expect(budget.used()).toBe(1);
       expect((await stored()).map((row) => row.source)).toEqual(['template', 'ai']);
     });
 
-    it('stops asking when the daily budget is used up: templates only', async () => {
+    it('stops asking when the daily budget is used up: templates only, and fans see nothing else', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
-      const simulator = setUp('demo', [four, four], {
+      const simulator = setUp('demo', [dot, one, dot], {
         provider,
-        budget: createDailyBudget({ limit: 1 }),
+        budget: createDailyBudget({ limit: 2 }),
       });
 
-      await ticks(simulator, 2);
+      await ticks(simulator, 3);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2]), { timeout: 3000 });
       await settle();
 
-      expect(requests).toHaveLength(1);
-      expect((await stored()).map((row) => row.source)).toEqual(['ai', 'template']);
+      expect(requests).toHaveLength(2);
+      expect((await stored()).map((row) => row.source)).toEqual(['ai', 'ai', 'template']);
+      // The third ball came with its template line and nothing more: no commentary, no error.
+      expect(frames.map((frame) => frame.type).sort()).toEqual([
+        'ball',
+        'ball',
+        'ball',
+        'commentary',
+        'commentary',
+      ]);
     });
 
     // A fake LLM that counts its calls and answers with `reply`.
@@ -363,11 +381,12 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
 
     it('never delays the ball: the ball is sent and the next one bowled while the LLM is still thinking', async () => {
       watch('demo');
-      let answer: ((text: string) => void) | undefined;
+      // Every ball is asked about; each call waits until the test answers it.
+      const answers: ((text: string) => void)[] = [];
       const provider: LlmProvider = {
         complete: () =>
           new Promise<string>((resolve) => {
-            answer = resolve;
+            answers.push(resolve);
           }),
       };
       const simulator = setUp('demo', [four, dot], { provider });
@@ -376,16 +395,18 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
 
       // The tick has returned and the fan has the ball, with its template line, but the LLM
       // has not answered yet.
-      expect(answer).toBeDefined();
+      expect(answers).toHaveLength(1);
       expect(event?.ball.commentarySource).toBe('template');
       expect(frames.map((frame) => frame.type)).toEqual(['ball']);
       // The next ball does not wait for it either.
       await simulator.tick();
       expect(frames.map((frame) => frame.type)).toEqual(['ball', 'ball']);
 
-      answer?.('A. Thornbury to K. Dhanraj, FOUR! Lovely shot.');
-      await vi.waitFor(() =>
-        expect(frames.map((frame) => frame.type)).toEqual(['ball', 'ball', 'commentary']),
+      // The four's call (ball 1); the dot's call is still waiting, and afterEach cancels it.
+      answers[0]?.('A. Thornbury to K. Dhanraj, FOUR! Lovely shot.');
+      await vi.waitFor(
+        () => expect(frames.map((frame) => frame.type)).toEqual(['ball', 'ball', 'commentary']),
+        { timeout: 3000 },
       );
       expect(frames[2]).toMatchObject({ seq: 1, source: 'ai' });
     });

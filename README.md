@@ -17,17 +17,17 @@ Built for the AccioJob India AI Open, Round 2.
 
 ## Feature status (24 Dec 2026)
 
-| Feature                                                                                                                   | Status                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign up, log in, JWT, fan and admin roles, auth rate limit                                                                | Live                                                                                                                                                                             |
-| Simulated match, match list, ball feed with `since`                                                                       | Live                                                                                                                                                                             |
-| WebSocket feed: a room per match, broadcast after the database commit, heartbeat, slow fans dropped                       | Live. In the 24 Dec load test, all 50 clients got every ball in order, at most 300 ms after it was bowled                                                                        |
-| Reconnect replay: a fan that reconnects with `since` gets the balls it missed, then the live ones, each once and in order | Live (24 Dec)                                                                                                                                                                    |
-| Over predictions (0–5, 6–10 or 11+ runs; closed once the over's first ball is bowled), scoring, leaderboard               | Live                                                                                                                                                                             |
-| Chat with a rate limit and word-list moderation                                                                           | Live. The LLM moderator (T-013) is not wired in yet                                                                                                                              |
-| AI commentary for big moments, and grounded Ask (`POST /api/matches/:id/ask`)                                             | Built and tested with a fake LLM, but not on the live link yet (no API key). Until then commentary uses template lines, and Ask answers score questions from templates           |
-| Web app: live score and commentary, accounts, predictions and leaderboard, chat                                           | Live. No Ask panel yet                                                                                                                                                           |
-| Not done yet                                                                                                              | Contract tests against the live link (T-018), the 200-client load test (T-020), the innings summary (T-021), a bonus feature (T-022), `ARCHITECTURE.md` at the repo root (T-019) |
+| Feature                                                                                                                   | Status                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sign up, log in, JWT, fan and admin roles, auth rate limit                                                                | Live                                                                                                                                                                                                         |
+| Simulated match, match list, ball feed with `since`                                                                       | Live                                                                                                                                                                                                         |
+| WebSocket feed: a room per match, broadcast after the database commit, heartbeat, slow fans dropped                       | Live. In the latest load test (24 Dec, 10:52 IST), all 50 clients got every ball in order, at most 366 ms after it was bowled                                                                                |
+| Reconnect replay: a fan that reconnects with `since` gets the balls it missed, then the live ones, each once and in order | Live (24 Dec)                                                                                                                                                                                                |
+| Over predictions (0–5, 6–10 or 11+ runs; closed once the over's first ball is bowled), scoring, leaderboard               | Live                                                                                                                                                                                                         |
+| Chat with a rate limit and word-list moderation                                                                           | Live. The LLM moderator (T-013) is not wired in yet                                                                                                                                                          |
+| AI commentary on every ball while fans watch (within a daily budget), and grounded Ask (`POST /api/matches/:id/ask`)      | Built and tested with a fake LLM; live once the API key is set on Render. Without a key, or once the day's budget is used up, commentary uses template lines, and Ask answers score questions from templates |
+| Web app: live score and commentary, accounts, predictions and leaderboard, chat                                           | Live. No Ask panel yet                                                                                                                                                                                       |
+| Not done yet                                                                                                              | Contract tests against the live link (T-018), the 200-client load test (T-020), the innings summary (T-021), a bonus feature (T-022), `ARCHITECTURE.md` at the repo root (T-019)                             |
 
 ## Run it locally
 
@@ -44,21 +44,21 @@ Point `DATABASE_URL` at a local database: the server's simulator bowls balls int
 
 `.env.example` lists every name with a comment and no values.
 
-| Name                                        | Meaning                                                                                    |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`                              | Postgres connection string (required)                                                      |
-| `JWT_SECRET`                                | At least 32 random characters (required)                                                   |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | The seeded admin; the password has at least 8 characters (required)                        |
-| `CORS_ORIGIN`                               | Comma-separated web origins, e.g. `http://localhost:3000` (required)                       |
-| `PORT`                                      | Default 4000                                                                               |
-| `TRUST_PROXY_HOPS`                          | Proxies in front of the server, default 1; 0 locally                                       |
-| `AUTH_RATE_LIMIT_MAX`                       | Signups and logins per IP per minute, default 120                                          |
-| `SIM_INTERVAL_MS`, `SIM_ENABLED`            | The simulator: milliseconds between balls (default 2500), and on or off (default on)       |
-| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`  | The AI: `groq` or `gemini`. Set all three or none; without a key the server uses templates |
-| `LLM_DAILY_BUDGET`                          | AI commentary calls per UTC day, default 300; 0 turns AI commentary off                    |
-| `LOG_PROXY_CHAIN`                           | Temporary deploy diagnostic, default false                                                 |
-| `TEST_DATABASE_URL`                         | Tests only: a local database whose name ends in `_test`. The tests wipe it                 |
-| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | Web app: the API's base URL, and the WebSocket URL ending in `/ws`                         |
+| Name                                        | Meaning                                                                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                              | Postgres connection string (required)                                                                                           |
+| `JWT_SECRET`                                | At least 32 random characters (required)                                                                                        |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | The seeded admin; the password has at least 8 characters (required)                                                             |
+| `CORS_ORIGIN`                               | Comma-separated web origins, e.g. `http://localhost:3000` (required)                                                            |
+| `PORT`                                      | Default 4000                                                                                                                    |
+| `TRUST_PROXY_HOPS`                          | Proxies in front of the server, default 1; 0 locally                                                                            |
+| `AUTH_RATE_LIMIT_MAX`                       | Signups and logins per IP per minute, default 120                                                                               |
+| `SIM_INTERVAL_MS`, `SIM_ENABLED`            | The simulator: milliseconds between balls (default 2500), and on or off (default on)                                            |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`  | The AI: `groq` or `gemini`. Set all three or none; without a key the server uses templates                                      |
+| `LLM_DAILY_BUDGET`                          | AI commentary calls per UTC day, default 300 (at a ball every 2.5 s, about 12.5 minutes of watching); 0 turns AI commentary off |
+| `LOG_PROXY_CHAIN`                           | Temporary deploy diagnostic, default false                                                                                      |
+| `TEST_DATABASE_URL`                         | Tests only: a local database whose name ends in `_test`. The tests wipe it                                                      |
+| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | Web app: the API's base URL, and the WebSocket URL ending in `/ws`                                                              |
 
 ## Checks
 

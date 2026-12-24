@@ -85,8 +85,8 @@ Field rules:
 - `batter` and `bowler` are invented players (no real cricketer's name: the simulator makes up every run and wicket).
 - `commentary` is a template line written **with the ball**, so every ball has commentary from the start, and `commentarySource` is `"template"` (decided 23 Dec). The last ball of an innings also gives the total and the target; the last ball of a match gives the result.
 - While at least one fan is connected to the match, T-014 asks the LLM for an AI line **after** the ball is broadcast (it never delays the ball), replaces the stored line and sets `commentarySource` to `"ai"`; the WebSocket `commentary` message sends the new line. If the LLM fails, the template line stays.
-  - Only for a big moment (built 24 Dec): a wicket, a four or a six off the bat, an over's last ball, the end of an innings, the result. Every other ball keeps its template line.
-  - At most `LLM_DAILY_BUDGET` calls per UTC day (default 300); after that, template lines only until the next day.
+  - For every ball while at least one fan of the match is connected (24 Dec; big moments only before).
+  - At most `LLM_DAILY_BUDGET` calls per UTC day (default 300: at a ball every 2.5 s, about 12.5 minutes of watching). After that, template lines only until the next day, and fans are sent no other message.
   - The LLM gets 3 s. A line with a number that isn't in the ball's facts, a player who isn't in the match or a predicted winner is thrown away (the template line stays).
 - `commentary` and `commentarySource` are both `null` only for balls stored before migration 002 (23 Dec).
 - `createdAt` is when the ball was bowled, on the server's clock (ISO 8601 in UTC, with milliseconds).

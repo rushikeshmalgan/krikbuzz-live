@@ -1,12 +1,12 @@
 # Session notes
 
 **Date:** Thu 24 Dec 2026
-**Current task:** the single-ball over in one round trip, commit "perf: single-ball over in one statement" (see "Single-ball over in one round trip (24 Dec)"). Next: AI commentary on every ball while fans watch (FR-AI-01). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Current task:** AI commentary on every ball while fans watch (FR-AI-01), commit "feat: AI commentary on every ball while fans watch" (see "AI commentary on every ball (24 Dec)"). Before it: the single-ball over in one round trip `4bdead1`, pushed and verified live (see "Single-ball over in one round trip (24 Dec)"). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
 **Next exact action (you):**
 1. Done (24 Dec, by 09:38 IST): your local server is stopped, and `SIM_ENABLED=false` is in your `.env`, so it no longer writes balls to production. What it had caused is in "Live results (24 Dec, after the AI deploy)".
 2. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
 3. Switch AI on: see "To switch AI on" in "AI commentary and grounded Ask (24 Dec)".
-4. Decide on FR-AI-01: AI commentary for every ball, or for big moments only, as built.
+4. Done (your decision, 24 Dec): AI commentary on every ball while fans watch. Consider raising `LLM_DAILY_BUDGET` on Render: the default 300 lasts about 12.5 minutes of watching a day (see "AI commentary on every ball (24 Dec)").
 5. Restore `apps/server/src/realtime/replay.ts` in your `krikbuzz-web` worktree (branch web-ui): the patch text was saved over that file. There: `git checkout -- apps/server/src/realtime/replay.ts`.
 6. Then the 200-client live load test (T-020), and T-013's LLM moderator, passed as `createModerator({ llm })` in `server.ts` (see "Chat (23 Dec)"). The `LlmProvider` from the AI commit can serve it.
 **Still pending for you (listed before T-009; I don't know which are done):** the admin password reset on Supabase (steps in "Ball latency, sentAt, admin password reset"); `TRUST_PROXY_HOPS` from the `LOG_PROXY_CHAIN` count (see "Live, smoke fixes, AI usage log").
@@ -606,6 +606,36 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
   - the pipelined path with the lock replaced by `SELECT 1`.
 - That race test's name still says "the locked path". The new path takes the same lock first, but it is not `lockedTick`. I left the test unchanged as you asked; rename it if you prefer.
 - This commit's fresh-clone check and live run come after the commit, so they are in my report (`docs/OVERNIGHT.local.md`), not here.
+
+**Live (24 Dec, after the deploy):** the fresh clone of `4bdead1` passed every check (server 54 files and 740 tests, web 5 and 34). It was pushed at 10:48:00 IST. The ball times show the new instance from 10:48:53 IST: three balls 0.9 to 1.6 s apart while both instances bowled.
+- Smoke with `--origin https://krikbuzz-live-nine.vercel.app` (10:51 IST): 7/7 PASS. It left the throwaway user smoke+1798089669654@example.com.
+- Load (10:52 IST, 50 clients, 60 s): PASS. 24 balls (37584 to 37607), 1,200 receipts, none missed, out of order or repeated. Server time p50 121 ms, max 137 ms; total p50 290 ms, p95 360 ms, max 366 ms.
+- No single-ball over came in that minute; a watcher on the live feed records the next ones (in my report).
+
+## AI commentary on every ball (24 Dec)
+**Your decision (24 Dec):** FR-AI-01 as the PRD says: one AI line for every ball while at least one fan is connected, with `LLM_DAILY_BUDGET` as the safety net and a silent fall back to the template line.
+
+**What changed:**
+- `ai/commentary.ts`: the big-moment filter (`isBigMoment`) is gone. A ball gets an AI call when an LLM is configured, the commentator isn't stopped, a fan of the match is connected and the day's budget has a call left. Otherwise it keeps its template line, and fans are sent nothing else.
+- Unchanged: the 3 s timeout, the grounding checks, the UPDATE only over a template line, the broadcast only after that UPDATE, never in the ball's path, `stop()` cancels.
+- Docs: API_SPEC (the commentary rules), ARCHITECTURE rows 7 and 28 and the "New ball" flow, README (the feature and env rows), TASKS T-014, the comment in `server.ts`.
+
+**Trade-off (ARCHITECTURE row 28):** a ball every 2.5 s is 24 calls a minute while anyone watches. The default budget of 300 lasts about 12.5 minutes of watching per UTC day; after that, template lines until 05:30 IST. Raise `LLM_DAILY_BUDGET` on Render to what your provider's free quota allows. 24 calls a minute may also come near a free tier's per-minute limit: a refused call only keeps the template line, and logs `AI commentary failed: <code>`.
+
+**Tests (`commentary.integration.test.ts`, fake LLM, local test database):**
+- Rewritten for every ball:
+  - all 9 balls of a 1-over match get AI lines, each sent with its seq;
+  - a dot and a single get AI lines;
+  - the LLM is told which ball ends the over (6 dots, 6 calls, only the sixth says so);
+  - fans only: two dots, the first with nobody watching, make one call;
+  - the budget: 3 balls with a budget of 2 make 2 calls; the third keeps its template line, and the fan gets 3 ball frames and 2 commentary frames, nothing else.
+- On the old code these 5 fail (7 of 9 calls, 0 of 2, 1 of 6, 0 of 1, 0 of 2), and the other 10 pass.
+- Two fixes in the tests, not in the product:
+  - "never delays the ball" answers the four's call: the dot now calls the LLM too.
+  - The tests that check frames wait for them before `settle()`: `stop()` cancels, and an AI line stored after it is not sent. In the 9-ball test, the first four UPDATEs each waited about 800 ms for a new database connection (the pool was still opening them), so they finished after the last ball.
+- The AI test files: 118 passed, three runs in a row.
+- This commit's fresh-clone check and live run come after the commit, so they are in my report (`docs/OVERNIGHT.local.md`), not here.
+
 ---
 
 ## Status
@@ -634,7 +664,8 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
 | AI commentary and grounded Ask (T-014, T-015) | Built, verified locally with a fake LLM, pushed; not run against a real provider (no key yet); fresh clone and live run in my report | `a2cc658` |
 | Reconnect replay (T-007) | Written by Claude in chat, reviewed by you, applied unchanged, plus one integration test; verified on a fresh clone, pushed; live 24 Dec: reconnect check, smoke and load all pass | `7c51ec4` |
 | Replay harness (T-007's database tests) | 13 tests, run against your replay; two planted faults caught; verified on a fresh clone, pushed | `ba16616` |
-| Single-ball over in one round trip | Done, verified locally; fresh clone and live run in my report | `perf: single-ball over in one statement` |
+| Single-ball over in one round trip | Done, verified on a fresh clone, pushed; live 24 Dec: smoke 7/7, load PASS (max 366 ms in all) | `4bdead1` |
+| AI commentary on every ball (FR-AI-01) | Done, verified locally with a fake LLM; fresh clone and live run in my report | `feat: AI commentary on every ball while fans watch` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 

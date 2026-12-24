@@ -78,7 +78,7 @@ export function startServer(
       })
     : null;
 
-  // AI commentary (T-014): for a big moment while fans are watching, an AI line replaces the
+  // AI commentary (T-014): for every ball while fans are watching, an AI line replaces the
   // ball's template line later, within the daily budget. Its listener returns at once.
   const commentator = createCommentator({
     pool,
