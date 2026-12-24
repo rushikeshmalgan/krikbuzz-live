@@ -4,7 +4,6 @@ import type { Ball, Match } from './match';
 const sockets: FakeSocket[] = [];
 
 class FakeSocket {
-  onopen?: () => void;
   onclose?: (event: { code: number }) => void;
   onmessage?: (event: { data: string }) => void;
   close = vi.fn();
@@ -13,15 +12,8 @@ class FakeSocket {
     sockets.push(this);
   }
 
-  sendFrame(seq: number, age = 0) {
-    // The browser and server need not agree on wall-clock time.
-    const sent = Date.now() + 60_000;
-    this.emit({
-      type: 'ball',
-      ...ball(seq),
-      createdAt: new Date(sent - age).toISOString(),
-      sentAt: new Date(sent).toISOString(),
-    });
+  sendFrame(seq: number) {
+    this.emit({ type: 'ball', ...ball(seq) });
   }
 
   emit(frame: object) {
@@ -90,11 +82,10 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it('uses REST only at startup and counts unique replay balls before the first live ball', async () => {
+it('uses REST only at startup and uses the server count before the first live ball', async () => {
   const { requests, stop, state } = await start();
   const first = sockets[0]!;
   expect(String(first.url)).toBe('wss://api.test/ws?matchId=demo&since=1');
-  first.onopen!();
   await vi.advanceTimersByTimeAsync(0);
   expect(requests.mock.calls.map(([url]) => url)).toEqual([
     'https://api.test/api/matches',
@@ -111,19 +102,20 @@ it('uses REST only at startup and counts unique replay balls before the first li
   expect(state().banner).toBe('Reconnecting…');
   const second = sockets[1]!;
   expect(String(second.url)).toBe('wss://api.test/ws?matchId=demo&since=2');
-  second.onopen!();
   first.sendFrame(99);
-  second.sendFrame(2, 6000);
-  second.sendFrame(3, 4000);
-  second.sendFrame(3, 4000);
+  second.sendFrame(2);
+  second.sendFrame(3);
+  second.sendFrame(3);
   second.emit({ type: 'leaderboard', leaderboard: [] });
-  second.sendFrame(4, 1500);
+  second.sendFrame(4);
   expect(state().banner).toBe('Reconnecting…');
-  await vi.advanceTimersByTimeAsync(800);
-  second.sendFrame(5, 12);
+  second.emit({ type: 'replay_done', count: 2 });
+  expect(state().banner).toBe('Back online · Caught up on 2 deliveries');
+  second.emit({ type: 'replay_done', count: 9 });
+  second.sendFrame(5);
   expect(requests).toHaveBeenCalledTimes(2);
   expect(state().balls.map((b) => b.seq)).toEqual([1, 2, 3, 4, 5]);
-  expect(state().banner).toBe('Back live · 2 missed balls recovered');
+  expect(state().banner).toBe('Back online · Caught up on 2 deliveries');
   second.sendFrame(6);
   await vi.advanceTimersByTimeAsync(2999);
   expect(state().banner).toBeTruthy();
@@ -136,7 +128,6 @@ it('uses REST only at startup and counts unique replay balls before the first li
 it('handles live chat and rankings without moving the ball cursor', async () => {
   const { state, stop } = await start();
   const socket = sockets[0]!;
-  socket.onopen!();
   const chat = {
     type: 'chat',
     id: 7,
@@ -168,7 +159,6 @@ it('handles live chat and rankings without moving the ball cursor', async () => 
 it('applies match_status to the match: a break with resumesAt, then live again', async () => {
   const { state, stop } = await start();
   const socket = sockets[0]!;
-  socket.onopen!();
   const resumesAt = '2026-12-24T14:00:10.000Z';
 
   socket.emit({ type: 'match_status', status: 'innings_break', resumesAt });
@@ -184,7 +174,6 @@ it('applies match_status to the match: a break with resumesAt, then live again',
 it('attaches over results to the closing ball cycle', async () => {
   const { state, stop } = await start();
   const socket = sockets[0]!;
-  socket.onopen!();
   const score = { type: 'over_scored', innings: 1, over: 1, runs: 8, bucket: '6-10' };
   socket.emit({ type: 'ball', ...ball(2), cycle: 2, ballInOver: 6 });
   socket.emit(score);
@@ -198,9 +187,9 @@ it('attaches over results to the closing ball cycle', async () => {
 it('accepts replay on the initial join without a reconnect banner or a second read', async () => {
   const { requests, state, stop } = await start();
   const socket = sockets[0]!;
-  socket.onopen!();
-  socket.sendFrame(2, 5000);
-  socket.sendFrame(3, 2500);
+  socket.sendFrame(2);
+  socket.sendFrame(3);
+  socket.emit({ type: 'replay_done', count: 2 });
   expect(state().balls.map((b) => b.seq)).toEqual([1, 2, 3]);
   expect(state().banner).toBe('');
   expect(requests).toHaveBeenCalledTimes(2);
@@ -212,19 +201,19 @@ it('ignores commentary before a ball and updates only an already received delive
   sockets[0]!.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(1000);
   const socket = sockets[1]!;
-  socket.onopen!();
   const line = { type: 'commentary', seq: 2, source: 'ai', text: 'A sharp single.' };
   const before = state();
   socket.emit(line);
   expect(state()).toBe(before);
-  socket.sendFrame(2, 2000);
+  socket.sendFrame(2);
   expect(state().balls.at(-1)?.commentary).toBe('Single');
   socket.emit({ ...line, seq: 20 });
+  socket.emit({ type: 'replay_done', count: 1 });
   socket.sendFrame(3);
   socket.emit(line);
   expect(state().balls[1]).toMatchObject({ commentary: line.text, commentarySource: 'ai' });
   expect(state().balls.at(-1)?.commentary).toBe('Single');
-  expect(state().banner).toBe('Back live · 1 missed ball recovered');
+  expect(state().banner).toBe('Back online · Caught up on 1 delivery');
   socket.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(1000);
   expect(sockets[2]!.url).toContain('since=3');
@@ -235,30 +224,19 @@ it('resumes an interrupted replay across a retention gap and a new cycle', async
   const { requests, state, stop } = await start();
   sockets[0]!.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(1000);
-  sockets[1]!.onopen!();
-  sockets[1]!.sendFrame(41, 3000);
+  sockets[1]!.sendFrame(41);
   sockets[1]!.onclose!({ code: 1011 });
   await vi.advanceTimersByTimeAsync(2000);
   const socket = sockets[2]!;
   expect(socket.url).toContain('since=41');
-  socket.onopen!();
-  socket.sendFrame(41, 3000);
-  socket.emit({
-    type: 'ball',
-    ...ball(42),
-    cycle: 2,
-    createdAt: new Date(0),
-    sentAt: new Date(1000),
-  });
-  socket.emit({
-    type: 'ball',
-    ...ball(43),
-    cycle: 2,
-    createdAt: new Date(2000),
-    sentAt: new Date(2000),
-  });
+  sockets[1]!.emit({ type: 'replay_done', count: 9 });
+  socket.sendFrame(41);
+  socket.emit({ type: 'ball', ...ball(42), cycle: 2 });
+  expect(state().banner).toBe('Reconnecting…');
+  socket.emit({ type: 'replay_done', count: 1 });
+  socket.emit({ type: 'ball', ...ball(43), cycle: 2 });
   expect(state().balls.map((b) => b.seq)).toEqual([42, 43]);
-  expect(state().banner).toBe('Back live · 2 missed balls recovered');
+  expect(state().banner).toBe('Back online · Caught up on 1 delivery');
   expect(requests).toHaveBeenCalledTimes(2);
   stop();
 });
@@ -267,23 +245,27 @@ it('reports zero for an immediate live return and cancels an old banner on anoth
   const { state, stop } = await start();
   sockets[0]!.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(1000);
-  sockets[1]!.onopen!();
-  sockets[1]!.sendFrame(2);
-  expect(state().banner).toBe('Back live · 0 missed balls recovered');
+  sockets[1]!.emit({ type: 'replay_done', count: 0 });
+  expect(state().banner).toBe('Back online');
   sockets[1]!.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(3000);
   expect(state().banner).toBe('Reconnecting…');
   stop();
 });
 
-it('finishes on quiet connections when play is stopped', async () => {
+it('waits for a valid marker through silence and uses its count without estimating', async () => {
   const { state, stop } = await start();
   sockets[0]!.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(1000);
-  sockets[1]!.onopen!();
-  sockets[1]!.sendFrame(2, 2000);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(state().banner).toBe('Back live · 1 missed ball recovered');
+  const socket = sockets[1]!;
+  socket.sendFrame(2);
+  for (const count of [-1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1]) {
+    socket.emit({ type: 'replay_done', count });
+  }
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(state().banner).toBe('Reconnecting…');
+  socket.emit({ type: 'replay_done', count: 7 });
+  expect(state().banner).toBe('Back online · Caught up on 7 deliveries');
   await vi.advanceTimersByTimeAsync(3000);
   expect(state().banner).toBe('');
   stop();
@@ -292,11 +274,10 @@ it('finishes on quiet connections when play is stopped', async () => {
 it('shows Reconnecting… only after a second down; a shorter drop shows no banner at all', async () => {
   const { state, banners, stop } = await start();
   vi.spyOn(Math, 'random').mockReturnValue(0);
-  sockets[0]!.onopen!();
   sockets[0]!.onclose!({ code: 1006 });
   await vi.advanceTimersByTimeAsync(0);
-  sockets[1]!.onopen!();
   sockets[1]!.sendFrame(2);
+  sockets[1]!.emit({ type: 'replay_done', count: 1 });
   await vi.advanceTimersByTimeAsync(5000);
   expect(state().balls.map((b) => b.seq)).toEqual([1, 2]);
   expect(banners().every((banner) => banner === '')).toBe(true);
@@ -315,7 +296,6 @@ it('reconnects at once when the tab becomes visible again, instead of waiting fo
   const shown = () => page.dispatchEvent(new Event('visibilitychange'));
   const { stop } = await start();
   vi.spyOn(Math, 'random').mockReturnValue(1 - Number.EPSILON);
-  sockets[0]!.onopen!();
   shown();
   expect(sockets).toHaveLength(1);
 
@@ -338,7 +318,6 @@ it('reconnects at once when the tab becomes visible again, instead of waiting fo
 it.each([4000, 4004])('waits for manual Retry after close code %i', async (code) => {
   const { stop, state } = await start();
   const socket = sockets[0]!;
-  socket.onopen!();
   // Admission can fail after the WebSocket handshake.
   socket.onclose!({ code });
   await vi.advanceTimersByTimeAsync(30_000);
@@ -372,8 +351,7 @@ it('samples the full retry window and resets it after a successful catch-up', as
   expect(sockets).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(1);
   expect(sockets).toHaveLength(3);
-  sockets[2]!.onopen!();
-  sockets[2]!.sendFrame(2);
+  sockets[2]!.emit({ type: 'replay_done', count: 0 });
   await vi.advanceTimersByTimeAsync(0);
   expect(state().error).toBeNull();
   random.mockReturnValue(0.5);

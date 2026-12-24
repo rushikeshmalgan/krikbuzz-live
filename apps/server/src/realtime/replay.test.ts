@@ -21,8 +21,12 @@ class FakeSocket implements FanSocket {
   terminate(): void {
     this.readyState = CLOSED;
   }
-  seqs(): number[] {
-    return this.sent.map((frame) => (JSON.parse(frame) as { seq: number }).seq);
+  frames() {
+    return this.sent.map((data) => {
+      const frame = JSON.parse(data) as
+        { type: 'ball'; seq: number } | { type: 'replay_done'; count: number };
+      return frame.type === 'ball' ? frame.seq : frame;
+    });
   }
 }
 
@@ -96,11 +100,13 @@ describe('replay', () => {
   it('sends the missed balls in order, then goes live', async () => {
     const t = setup([41, 42, 43, 44, 45], 42);
     await t.run();
-    expect(t.socket.seqs()).toEqual([43, 44, 45]);
+    const done = { type: 'replay_done', count: 3 };
+    expect(t.socket.frames()).toEqual([43, 44, 45, done]);
+    expect(t.connection.lastSentSeq).toBe(45);
     expect(t.connection.replaying).toBe(false);
 
     live(t.hub, t.db, 46);
-    expect(t.socket.seqs()).toEqual([43, 44, 45, 46]);
+    expect(t.socket.frames()).toEqual([43, 44, 45, done, 46]);
   });
 
   it('a ball committed during the replay arrives once, after the backlog', async () => {
@@ -112,7 +118,52 @@ describe('replay', () => {
     });
     holder.db = t.db;
     await t.run();
-    expect(t.socket.seqs()).toEqual([43, 44, 45, 46]);
+    expect(t.socket.frames()).toEqual([43, 44, 45, 46, { type: 'replay_done', count: 4 }]);
+  });
+
+  it('counts a buffered ball after the high-water mark and marks only this fan', async () => {
+    const t = setup([1], 0, (hub) => hub.broadcastBall(toBall(row(2))));
+    const other = new FakeSocket();
+    t.hub.join(createFanConnection(other, 'demo', null));
+    await t.run();
+    expect(t.socket.frames()).toEqual([1, 2, { type: 'replay_done', count: 2 }]);
+    expect(other.frames()).toEqual([2]);
+  });
+
+  it('does not mark a failed replay as complete', async () => {
+    const t = setup([1], 0, () => {
+      throw new Error('query failed');
+    });
+    await expect(t.run()).rejects.toThrow('query failed');
+    expect(t.socket.sent).toEqual([]);
+  });
+
+  it('does not mark a replay as complete when the fan leaves partway', async () => {
+    const t = setup([1, 2, 3], 0);
+    // The socket closes right after the first replayed ball goes out.
+    const send = t.socket.send.bind(t.socket);
+    t.socket.send = (data: string) => {
+      send(data);
+      t.socket.terminate();
+    };
+    await t.run();
+    expect(t.socket.frames()).toEqual([1]);
+    expect(t.connection.replaying).toBe(false);
+  });
+
+  it("marks each reconnect once, with that replay's own count", async () => {
+    const t = setup([1, 2, 3], 1);
+    await t.run();
+    live(t.hub, t.db, 4);
+    t.hub.leave(t.connection);
+    // Ball 5 is committed while the fan is away; it comes back with the cursor of ball 4.
+    t.db.commit(5);
+    const again = new FakeSocket();
+    const next = createFanConnection(again, 'demo', 4);
+    t.hub.join(next);
+    await createReplay(t.db.pool, t.hub)(next, 'demo', 4);
+    expect(t.socket.frames()).toEqual([2, 3, { type: 'replay_done', count: 2 }, 4]);
+    expect(again.frames()).toEqual([5, { type: 'replay_done', count: 1 }]);
   });
 
   it('since = null: live only, no queries sent to the fan', async () => {
@@ -120,20 +171,23 @@ describe('replay', () => {
     await t.run();
     expect(t.socket.sent).toEqual([]);
     live(t.hub, t.db, 4);
-    expect(t.socket.seqs()).toEqual([4]);
+    expect(t.socket.frames()).toEqual([4]);
   });
 
-  it('since at or ahead of the latest ball: nothing replayed', async () => {
-    const t = setup([1, 2, 3], 99);
-    await t.run();
-    expect(t.socket.sent).toEqual([]);
-    expect(t.connection.replaying).toBe(false);
-  });
+  it.each([3, 99])(
+    'reports zero when since=%i is at or ahead of the latest ball',
+    async (since) => {
+      const t = setup([1, 2, 3], since);
+      await t.run();
+      expect(t.socket.frames()).toEqual([{ type: 'replay_done', count: 0 }]);
+      expect(t.connection.replaying).toBe(false);
+    },
+  );
 
   it('since older than the retained history starts at the oldest ball kept', async () => {
     const t = setup([100, 101, 102], 5);
     await t.run();
-    expect(t.socket.seqs()).toEqual([100, 101, 102]);
+    expect(t.socket.frames()).toEqual([100, 101, 102, { type: 'replay_done', count: 3 }]);
   });
 
   it('a fan whose replay buffer fills up is dropped', () => {

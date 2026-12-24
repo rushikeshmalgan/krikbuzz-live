@@ -26,8 +26,15 @@ export const reconnecting = 'Reconnecting…';
 // A drop shorter than this (a network blip, a server deploy's switch) never shows a banner.
 export const BANNER_DELAY_MS = 1000;
 
+// After a reconnect: replay_done's count is the deliveries this fan missed and has now received.
+export function recoveredBanner(count: number) {
+  if (count === 0) return 'Back online';
+  return `Back online · Caught up on ${count} deliver${count === 1 ? 'y' : 'ies'}`;
+}
+
 type Frame =
-  | ({ type: 'ball'; createdAt: string; sentAt: string } & Ball)
+  | ({ type: 'ball' } & Ball)
+  | { type: 'replay_done'; count: number }
   | { type: 'commentary'; seq: number; text: string; source: 'ai' }
   | ({ type: 'chat' } & ChatMessage)
   | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
@@ -60,11 +67,9 @@ export function subscribe(onChange: (state: FeedState) => void) {
   let bannerTimer: ReturnType<typeof setTimeout>;
   let downTimer: ReturnType<typeof setTimeout>;
   let delay = 1000;
-  // Between a drop and the first live ball after it. The reconnecting banner shows only once
-  // this has lasted BANNER_DELAY_MS, so the replay logic reads this flag, not the banner.
+  // From a drop until the replay_done of the connection that recovers. The reconnecting banner
+  // shows only once this has lasted BANNER_DELAY_MS, so recovery reads this flag, not the banner.
   let recovering = false;
-  // A second disconnect during replay resumes from the new cursor.
-  let recovered = 0;
 
   function update(changes: Partial<FeedState>) {
     state = { ...state, ...changes };
@@ -76,40 +81,28 @@ export function subscribe(onChange: (state: FeedState) => void) {
   function connect() {
     const ws = new WebSocket(socketUrl(lastSeq()));
     socket = ws;
-    let openedAt = 0;
-
-    function backLive() {
-      if (ws !== socket || !recovering) return;
-      clearTimeout(bannerTimer);
-      clearTimeout(downTimer);
-      recovering = false;
-      delay = 1000;
-      const count = recovered;
-      recovered = 0;
-      // Back before the banner showed: nothing to announce.
-      if (state.banner !== reconnecting) return;
-      update({ banner: `Back live · ${count} missed ball${count === 1 ? '' : 's'} recovered` });
-      bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
-    }
-
-    // A stopped simulator may never send a live ball. Don't leave the UI
-    // reconnecting after a full delivery interval of silence.
-    function waitForLive() {
-      clearTimeout(bannerTimer);
-      bannerTimer = setTimeout(backLive, 3000);
-    }
-
-    ws.onopen = () => {
-      if (ws !== socket || !recovering) return;
-      openedAt = Date.now();
-      waitForLive();
-    };
     ws.onmessage = (event) => {
       if (ws !== socket) return;
       let frame: Frame;
       try {
         frame = JSON.parse(event.data);
       } catch {
+        return;
+      }
+      if (frame?.type === 'replay_done') {
+        // Every join replays from the cursor, the first one too: only a reconnect is news.
+        // The server sends it after the last replayed ball and before any live one, and a
+        // failed replay closes the socket instead, so this always means "caught up".
+        const { count } = frame;
+        if (!recovering || !Number.isSafeInteger(count) || count < 0) return;
+        recovering = false;
+        clearTimeout(downTimer);
+        clearTimeout(bannerTimer);
+        delay = 1000;
+        // Back before the banner showed: nothing to announce.
+        if (state.banner !== reconnecting) return;
+        update({ banner: recoveredBanner(count) });
+        bannerTimer = setTimeout(() => update({ banner: '' }), 3000);
         return;
       }
       if (frame?.type === 'commentary') {
@@ -156,18 +149,6 @@ export function subscribe(onChange: (state: FeedState) => void) {
       if (frame?.type !== 'ball' || !Number.isSafeInteger(frame.seq)) return;
       if (frame.seq <= lastSeq()) return;
       update({ balls: appendBalls(state.balls, [frame]) });
-      if (!recovering) return;
-
-      // Replay and live frames have the same shape. Estimate whether the ball
-      // predates this connection by comparing durations, avoiding clock skew.
-      // This estimate affects only the banner, never delivery acceptance.
-      const age = Date.parse(frame.sentAt) - Date.parse(frame.createdAt);
-      if (age > Date.now() - openedAt) {
-        recovered++;
-        waitForLive();
-      } else {
-        backLive();
-      }
     };
     ws.onclose = ({ code }) => {
       if (ws !== socket) return;

@@ -99,6 +99,7 @@ Field rules:
 Auth: none to watch.
 Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` drives the replay (below).
 Server → client messages:
+- `{ "type": "replay_done", "count": 3 }` goes once to the connecting fan after a successful replay with `since`, including `since=0`. The nonnegative integer `count` is the number of ball frames sent from the backlog and buffer after deduplication. It can be zero. Other messages do not count. An omitted `since` or interrupted replay produces no marker.
 - `{ "type": "ball", "seq": 1042, ...Ball, "sentAt": "2026-12-22T10:00:00.064Z" }` **[contract: type + integer seq]**
   - `sentAt` (ours, 23 Dec): when the server sent the message, on its own clock, in the same format as `createdAt`. It is built once per ball, so every fan of the match gets the same value. `sentAt` minus `createdAt` is the server's share of the delay, measured on one clock. A replayed ball gets the time of the replay. REST balls have no `sentAt`.
 - `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line, once the new line is stored; it may arrive after later balls, so `seq` says which ball it belongs to)
@@ -111,7 +112,10 @@ Replay on connect (missed balls since `since`, then live):
 1. Subscribe the socket to the match room in buffering mode **before** reading the backlog; live events that arrive meanwhile are buffered.
 2. Fix a replay high-water mark (the match's last seq at that moment).
 3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none).
-4. Flush the buffered balls in seq order, skipping any seq already sent (deduplicate), then switch the socket to live mode.
+4. Flush buffered balls in sequence order, skipping any sequence already sent.
+5. Send `replay_done` to this fan before the first live ball. Use its `count` for the recovery banner. It carries no sequence and leaves the reconnect cursor unchanged.
+
+**`replay_done` (24 Dec, PR #5 merged by Claude Code with the 1 s banner delay):** only the fan that connected gets it, after the last replayed ball. A replay that fails (a query error, a dropped fan) sends none and closes the socket, so the client reconnects. The web page joins with `since` every time, the first visit too, so it uses the marker only after a drop: "Back online · Caught up on N deliveries" (or "Back online" for 0), and only if the drop lasted long enough (1 s) to show "Reconnecting…". Tests: `replay.test.ts` (order, count, buffered ball, this fan only, failure, partway drop, repeated reconnects, retention fallback, since at or ahead of the latest ball), `realtime.integration.test.ts`, web `feed.test.ts`.
 
 **Status (24 Dec):** built (T-007: `apps/server/src/realtime/replay.ts`, with the buffering in `hub.ts`). Decisions:
 - No `since`: live only, nothing is replayed (a first visit).
