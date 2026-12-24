@@ -302,6 +302,53 @@ describe.skipIf(testUrl === undefined || testUrl === '')('scoring (TEST_DATABASE
       expect(await points()).toEqual(['c1 1.1 Asha 0-5: 10', 'c1 1.1 Bala 6-10: 3']);
     });
 
+    // Counts round trips from here on, as the driver makes them: a query is sent when pg hands
+    // it to the database (Query#submit) and answered when its answer is complete ('end').
+    // Queries sent without waiting for an answer in between travel together, so each run of
+    // sends is one round trip. vi.restoreAllMocks (afterEach) stops the counting.
+    function countRoundTrips(): () => { queries: number; roundTrips: number } {
+      const events: ('sent' | 'answered')[] = [];
+      const submit = pg.Query.prototype.submit;
+      vi.spyOn(pg.Query.prototype, 'submit').mockImplementation(function (
+        this: pg.Query,
+        connection,
+      ) {
+        this.once('end', () => events.push('answered'));
+        events.push('sent');
+        return submit.call(this, connection);
+      });
+      return () => ({
+        queries: events.filter((event) => event === 'sent').length,
+        roundTrips: events.filter((event, i) => event === 'sent' && events[i - 1] !== 'sent')
+          .length,
+      });
+    }
+
+    it('makes one round trip for an over that opens and ends on the same ball: the lock, then the ball with its scoring', async () => {
+      // All out at the first ball of over 3: six wickets in over 1, three in over 2.
+      await bowl([...Array<Outcome>(9).fill(wicket), dot, dot, dot]);
+      await predict(ASHA, 1, 3, '0-5');
+      const trips = countRoundTrips();
+
+      const [last] = await bowl([wicket]);
+
+      // BEGIN, the lock on the match row, the ball with its over's scoring, COMMIT: all four
+      // sent before the first answer.
+      expect(trips()).toEqual({ queries: 4, roundTrips: 1 });
+      expect(last).toMatchObject({
+        inningsComplete: true,
+        overScored: { innings: 1, over: 3, runs: 0, bucket: '0-5' },
+      });
+      expect(await scoredOvers()).toContainEqual({
+        cycle: 1,
+        innings: 1,
+        over_no: 3,
+        runs: 0,
+        bucket: '0-5',
+      });
+      expect(await points()).toEqual(['c1 1.3 Asha 0-5: 10']);
+    });
+
     // A ball or prediction still waiting when a check fails is let go by the gate's ROLLBACK;
     // it must finish before the next test empties the tables.
     const pending: Promise<unknown>[] = [];

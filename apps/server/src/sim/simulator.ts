@@ -9,8 +9,9 @@
 // and at the remembered last_seq and cycle; if anyone else changed it (/simulate, or a second
 // instance during a deploy overlap), it changes nothing and the ball takes the locked path
 // instead: a transaction that reads the match under SELECT ... FOR UPDATE. The locked path
-// also bowls the first ball, and the over ends that one statement can't score (see
-// bowlFromKnown).
+// also bowls the first ball, and an over's last ball whose runs the simulator doesn't know
+// (see bowlFromKnown). A ball that opens and ends its over is still one round trip: the lock
+// first, then its statement, sent together (lockThenWrite).
 //
 // Hooks for later tasks:
 // - onOverComplete (T-010 scoring): runs INSIDE the transaction of an over's last ball on the
@@ -21,7 +22,7 @@
 // - onBall listeners (T-007 WebSocket hub, T-014 AI commentary): run AFTER the commit,
 //   so nobody hears about a ball the database doesn't have.
 // Every ball is stored with a template commentary line; T-014 may replace it later.
-import type { Pool, PoolClient } from 'pg';
+import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { errorLabel } from '../log.js';
 import { BALL_COLUMNS, toBall, type Ball, type BallRow } from '../matches/views.js';
 import { templateCommentary } from './commentary.js';
@@ -132,6 +133,10 @@ interface LockedMatch {
   overs_per_innings: number;
   state: unknown;
 }
+
+// The row of an over's last ball stored with its scoring: over_scored is true if its
+// statement claimed the over.
+type ScoredBallRow = BallRow & { over_scored: boolean };
 
 // A ball stored on the locked path, with what the scoring hook scored in its transaction.
 interface LockedBall {
@@ -353,8 +358,43 @@ export function createSimulator({
     return stored(result.planned, result.row, result.overScored);
   }
 
-  // The ball in one statement, from what we know. Null if nothing was stored: the ball needs
-  // the locked path, or the guard found the match changed since our last ball.
+  // BEGIN, a lock on the match row, `sql` and COMMIT, all sent before the first answer: the
+  // pool's clients run in pipeline mode (db/pool.ts), so pg sends each query without waiting
+  // for the one before, and the four cost one round trip. The database still runs them one
+  // after another, and each statement sees the data as it is when that statement begins: `sql`
+  // begins only once the lock is held. A failed statement aborts the transaction, the ones
+  // after it fail too, and COMMIT rolls it back.
+  async function lockThenWrite<R extends QueryResultRow>(
+    sql: string,
+    params: unknown[],
+  ): Promise<R[]> {
+    const client = await pool.connect();
+    const sent = [
+      client.query('BEGIN'),
+      client.query('SELECT 1 FROM matches WHERE id = $1 FOR UPDATE', [matchId]),
+      client.query<R>(sql, params),
+      client.query('COMMIT'),
+    ] as const;
+    try {
+      const [, , written] = await Promise.all(sent);
+      client.release();
+      return written.rows;
+    } catch (error) {
+      // Promise.all fails at the first failure, but COMMIT is on its way: wait for its answer
+      // before the connection goes back to the pool. If COMMIT failed too, the connection
+      // itself is broken: release(true) discards it instead of reusing it.
+      const commitFailed = await sent[3].then(
+        () => false,
+        () => true,
+      );
+      client.release(commitFailed);
+      throw error;
+    }
+  }
+
+  // The ball in one statement (or one round trip), from what we know. Null if nothing was
+  // stored: the ball needs the locked path, or the guard found the match changed since our
+  // last ball.
   async function bowlFromKnown(planned: PlannedBall): Promise<BallEvent | null> {
     const { from } = planned;
     const { ball, overComplete } = planned.result;
@@ -364,17 +404,7 @@ export function createSimulator({
       const row = rows[0];
       return row === undefined ? null : stored(planned, row, null);
     }
-    if (
-      scoreInStatement === undefined ||
-      from.overRuns === null ||
-      // A statement sees the predictions as they were when it began, even after waiting for a
-      // prediction that holds the match row. After an over's first delivery that is enough:
-      // that delivery locked the over (T-009), so every prediction for it was saved before.
-      // A ball that opens and ends its over (all out, or the chase won, at its first delivery)
-      // is the one that locks it: it takes the locked path, whose later statements see a
-      // prediction it waited for.
-      from.state.deliveriesInOver === 0
-    ) {
+    if (scoreInStatement === undefined || from.overRuns === null) {
       return null;
     }
     const over = scoreInStatement.forOver({
@@ -384,10 +414,17 @@ export function createSimulator({
       over: ball.over,
       runs: from.overRuns + ball.runs + ball.extras,
     });
-    const { rows } = await pool.query<BallRow & { over_scored: boolean }>(scoreInStatement.sql, [
-      ...writeParams(matchId, planned),
-      ...over.params,
-    ]);
+    const params = [...writeParams(matchId, planned), ...over.params];
+    // A statement sees the predictions as they were when it began, even after waiting for a
+    // prediction that holds the match row. After an over's first delivery that is enough:
+    // that delivery locked the over (T-009), so every prediction for it was saved before.
+    // A ball that opens and ends its over (all out, or the chase won, at its first delivery)
+    // is the one that locks it, so it takes the lock first, in a statement of its own: the
+    // statement after it begins once the lock is held, and sees a prediction it waited for.
+    const rows =
+      from.state.deliveriesInOver === 0
+        ? await lockThenWrite<ScoredBallRow>(scoreInStatement.sql, params)
+        : (await pool.query<ScoredBallRow>(scoreInStatement.sql, params)).rows;
     const row = rows[0];
     return row === undefined ? null : stored(planned, row, row.over_scored ? over.scored : null);
   }

@@ -42,6 +42,11 @@ export function createPool(databaseUrl: string): pg.Pool {
     ssl: sslOptionsFor(databaseUrl),
     // Small on purpose: Supabase's free session pooler allows few connections.
     max: 5,
+    // Pipeline mode: pg sends a query as soon as it is called, without waiting for the answer
+    // to the one before on the same connection. Code that awaits each query works as before.
+    // The simulator sends the four queries of a ball that opens and ends its over together,
+    // so they cost one round trip (lockThenWrite in sim/simulator.ts).
+    pipeline: true,
   });
 
   // An idle connection can be dropped by the network or by Supabase. Without this

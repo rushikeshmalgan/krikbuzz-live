@@ -1,7 +1,7 @@
 # Session notes
 
 **Date:** Thu 24 Dec 2026
-**Current task:** the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
+**Current task:** the single-ball over in one round trip, commit "perf: single-ball over in one statement" (see "Single-ball over in one round trip (24 Dec)"). Next: AI commentary on every ball while fans watch (FR-AI-01). Before them: the reconnect replay (T-007), commit "feat: reconnect replay". Claude wrote it in chat and you reviewed it. Claude Code applied it unchanged and added one integration test (see "Reconnect replay (24 Dec)"). It is pushed and verified live. After it came my overnight replay harness, now run against your replay (commit "test: replay harness"); its fresh-clone check and push are in my report. Before them, from the overnight run (your list of 24 Dec): AI commentary and grounded Ask (T-014, T-015) `a2cc658` are pushed and live, tested with a fake LLM but not run against a real provider: there is no key yet (see "AI commentary and grounded Ask (24 Dec)"). Before that, the over-end ball in one statement `ab73fdb` is live and verified (see "Live results (24 Dec, after the over-end deploy)"). Pushed before it: chat `205f257`, T-010 scoring and leaderboard `e7a167a`, T-009 predictions `7c408fc`, ball latency and `sentAt` `36aeb50`, smoke fixes and AI usage log `33bebea`, T-007 `602a2cf`, template commentary `7e36743`, web build dependencies `8d48cf1`, T-005 `564d870`. Live on Render and Vercel, with migration 002 run on Supabase (your report).
 **Next exact action (you):**
 1. Done (24 Dec, by 09:38 IST): your local server is stopped, and `SIM_ENABLED=false` is in your `.env`, so it no longer writes balls to production. What it had caused is in "Live results (24 Dec, after the AI deploy)".
 2. Read my morning report, `docs/OVERNIGHT.local.md` (git-ignored). This commit's fresh-clone check and live run come after the commit, so they are in the report, not here.
@@ -584,6 +584,28 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
   - Total: p50 269 ms, p95 280 ms, max 300 ms.
   - With the second writer gone, this is back to the 08:01 result.
 
+## Single-ball over in one round trip (24 Dec)
+**Why:** the 10:15 IST live load test had one slow ball, 36708: "SIX! Australia win by 10 wickets." at innings 2, over 4.1. It opened and ended its over, so it took the locked path: 713 ms on the server, 876 ms in all, against about 120 ms for the other balls.
+
+**Why not one statement:** a statement sees the tables as they were when it began, even after waiting for a lock (READ COMMITTED checks again only the row it waited for). This ball is also the one that locks its over for predictions, so a prediction for the over may be holding the match row under `FOR SHARE` while the ball waits. One statement would miss that prediction and leave it unscored.
+
+**What changed:**
+- That ball now sends `BEGIN`, `SELECT 1 FROM matches WHERE id = $1 FOR UPDATE`, the over's-last-ball statement and `COMMIT` together (`lockThenWrite` in `sim/simulator.ts`). The statement begins only once the lock is held, so it sees a prediction the lock waited for.
+- `db/pool.ts` sets `pg`'s `pipeline` option: pg sends a query without waiting for the answer to the one before, so the four cost one round trip. Code that awaits each query behaves as before, and every test runs on the pipelined pool.
+- If the guard refuses the ball, nothing is stored and the ball takes the locked path, as before. A failed statement aborts the transaction and `COMMIT` rolls it back. The connection goes back to the pool after `COMMIT`'s answer, or is discarded if `COMMIT` failed.
+- Unchanged: the `FOR SHARE` lock (`predictions/queries.ts`) and every race test.
+
+**Tests (local test database):**
+- New, in `scoring.integration.test.ts`: "makes one round trip for an over that opens and ends on the same ball: the lock, then the ball with its scoring". It counts round trips at the driver: a query is sent at `Query#submit` and answered at its `end` event, and each run of sends is one round trip.
+  - Before the change: 6 queries in 6 round trips (the locked path).
+  - With the new path but without pipeline mode: 4 in 4 (pg queued them, with its deprecation warning).
+  - With both: 4 in 1.
+- The scoring, simulator and prediction test files: 54 passed.
+- Planted faults, each run on its own with the file restored afterwards (hash identical). Each is caught by the unchanged race test "takes the locked path for an over that ends at its first delivery, so a prediction saved just before is scored", where the prediction stays unscored:
+  - one statement at the over's first delivery;
+  - the pipelined path with the lock replaced by `SELECT 1`.
+- That race test's name still says "the locked path". The new path takes the same lock first, but it is not `lockedTick`. I left the test unchanged as you asked; rename it if you prefer.
+- This commit's fresh-clone check and live run come after the commit, so they are in my report (`docs/OVERNIGHT.local.md`), not here.
 ---
 
 ## Status
@@ -611,7 +633,8 @@ Claude wrote it in chat from the design in `replay.ts`'s comment, and you review
 | Over-end ball in one statement | Done, verified on a fresh clone, pushed; live 24 Dec: every over end under 400 ms in total (was 883), smoke passes with `--origin` and `--rate-limit 120` | `ab73fdb` |
 | AI commentary and grounded Ask (T-014, T-015) | Built, verified locally with a fake LLM, pushed; not run against a real provider (no key yet); fresh clone and live run in my report | `a2cc658` |
 | Reconnect replay (T-007) | Written by Claude in chat, reviewed by you, applied unchanged, plus one integration test; verified on a fresh clone, pushed; live 24 Dec: reconnect check, smoke and load all pass | `7c51ec4` |
-| Replay harness (T-007's database tests) | 13 tests, run against your replay; two planted faults caught; fresh clone and push in my report | `test: replay harness` |
+| Replay harness (T-007's database tests) | 13 tests, run against your replay; two planted faults caught; verified on a fresh clone, pushed | `ba16616` |
+| Single-ball over in one round trip | Done, verified locally; fresh clone and live run in my report | `perf: single-ball over in one statement` |
 
 **Why one commit, not two:** `apps/server/package.json` and `package-lock.json` hold both tasks' packages: pg and bcrypt for T-002, jsonwebtoken for T-003, plus the packages each of those depends on. A T-002-only commit would need a lockfile that never existed, generated by hand, and that intermediate commit would never have been installed or tested. Every other file belongs to one task only.
 

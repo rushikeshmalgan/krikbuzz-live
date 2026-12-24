@@ -4,7 +4,8 @@
 // over unscored.
 // - scoreInStatement: in the ball's own statement, one round trip. The usual way (23 Dec).
 // - scoreOver (the simulator's onOverComplete): inside the transaction of the locked path,
-//   for the over ends the one statement can't score (see bowlFromKnown in sim/simulator.ts).
+//   for an over's last ball whose runs the simulator doesn't know (see bowlFromKnown in
+//   sim/simulator.ts).
 import {
   BALL_CTES,
   type InStatementScoring,
@@ -78,8 +79,10 @@ export async function scoreOver({
 // - The over's runs ($25) come from the simulator, which adds up the balls it stored; this
 //   ball is not in `balls` yet for this statement, so it couldn't SUM them.
 // - The statement sees the predictions as they were when it began, even if it then waits for
-//   a prediction holding the match row. Enough here: the simulator only sends it after the
-//   over's first delivery, and every prediction for the over was saved before that delivery.
+//   a prediction holding the match row. Enough after the over's first delivery: every
+//   prediction for the over was saved before that delivery. For a ball that opens and ends
+//   its over, the simulator takes the match row's lock first, in a statement of its own, so
+//   this one begins after any prediction it waited for (lockThenWrite in sim/simulator.ts).
 // - Returns the stored ball, plus over_scored: true if this statement claimed the over.
 const BALL_AND_CLAIM_AND_SCORE = `
   WITH ${BALL_CTES}, claimed AS (
