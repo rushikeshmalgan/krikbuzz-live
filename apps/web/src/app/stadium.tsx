@@ -1,71 +1,41 @@
+// A daytime line drawing behind the score: stands, two floodlights, the boundary rope and a
+// ball. Lines only (no fills or glows), in theme tokens, so it works in light and dark mode
+// and never competes with the numbers. Fades in from the left, where the score sits.
 export function Stadium() {
   return (
-    <svg className="stadium" aria-hidden="true" viewBox="0 0 300 210">
+    <svg className="stadium" aria-hidden="true" viewBox="0 0 300 210" fill="none" strokeLinecap="round">
       <defs>
-        <radialGradient id="sky" cx=".8" cy=".65" r=".72">
-          <stop stopColor="var(--sky-centre)" />
-          <stop offset=".6" stopColor="var(--sky-edge)" />
-          <stop offset="1" stopColor="var(--surface)" />
-        </radialGradient>
-        <radialGradient id="glow">
-          <stop stopColor="var(--light-centre)" stopOpacity=".85" />
-          <stop offset=".48" stopColor="var(--light-halo)" stopOpacity=".28" />
-          <stop offset="1" stopColor="var(--light-halo)" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="beam" x2="0" y2="1">
-          <stop stopColor="var(--light-beam)" stopOpacity=".24" />
-          <stop offset="1" stopColor="var(--light-halo)" stopOpacity="0" />
+        <linearGradient id="stadium-fade" x1="0" x2="1">
+          <stop stopColor="#fff" stopOpacity="0" />
+          <stop offset=".45" stopColor="#fff" />
         </linearGradient>
-        <pattern id="seats" width="27" height="11" patternUnits="userSpaceOnUse">
-          <path stroke="var(--seat-light)" strokeDasharray="1 5 2 11 1 3" d="M0 0h27M4 6h19" />
-          <path stroke="var(--seat-shade)" strokeDasharray="3 3 1 12 3 2" d="M6 3h18M0 9h26" />
-          <circle cx="14" cy="4" r=".9" fill="var(--accent)" />
-        </pattern>
-        <g id="tower">
-          <path d="M-6 96-2 0h4l6 96" fill="var(--tower)" stroke="var(--tower-edge)" />
-          <path
-            d="M-2 14 3 22l-6 9 7 8-8 10 9 10-10 10 11 9-12 11"
-            fill="none"
-            stroke="var(--tower-brace)"
-          />
-          <g transform="rotate(13)">
-            <rect x="-33" y="-15" width="66" height="30" rx="2" fill="var(--ink)" />
-            <path fill="url(#beam)" d="M-32 0h64L14 144h-168Z" />
-            <ellipse rx="73" ry="52" fill="url(#glow)" />
-            <path
-              stroke="var(--lamps)"
-              strokeWidth="4"
-              strokeDasharray="4 2"
-              d="M-29-9h58M-29-3h58M-29 3h58M-29 9h58"
-            />
-          </g>
+        <mask id="stadium-mask">
+          <rect width="300" height="210" fill="url(#stadium-fade)" />
+        </mask>
+        <g id="stadium-tower">
+          <path d="M0 0v70M-5 70h10" stroke="var(--secondary)" strokeWidth="1.4" />
+          <path d="M-3 8 3 18-3 28 3 38-3 48 3 58" stroke="var(--secondary)" strokeWidth=".7" opacity=".7" />
+          <rect x="-13" y="-10" width="26" height="12" rx="1.5" fill="var(--surface)" stroke="var(--secondary)" strokeWidth="1.2" />
+          <path d="M-9-6.5h18M-9-1.5h18" stroke="var(--accent)" strokeWidth="2.2" strokeDasharray="2.2 2.2" />
         </g>
       </defs>
-      <path fill="url(#sky)" d="M0 0h300v210H0z" />
-      <use href="#tower" transform="translate(139 100) scale(.44)" opacity=".64" />
-      <use href="#tower" transform="translate(242 51) scale(.87)" opacity=".84" />
-      <path fill="var(--stands)" d="M0 144Q200 147 304 92v118H0Z" />
-      <path fill="url(#seats)" opacity=".75" d="M0 144Q200 147 304 92v91L0 210Z" />
-      <g stroke="var(--rail)" fill="none">
-        <path d="M0 144Q200 147 304 92" strokeWidth="4" />
-        <path d="M0 144Q200 147 304 92" stroke="var(--upper-tier)" strokeDasharray="14 3" />
-        <path d="M0 164Q206 166 304 130M0 173Q206 176 304 147" strokeWidth="3" />
-        <path
-          d="M0 168Q206 171 304 138"
-          stroke="var(--lower-tier)"
-          strokeDasharray="4 5"
-          strokeWidth="3"
-        />
-        <path d="M0 191Q183 191 304 174" strokeWidth="8" />
-        <path
-          d="M0 191Q183 191 304 174"
-          stroke="var(--accent)"
-          strokeDasharray="30 1"
-          opacity=".65"
-        />
+      <g mask="url(#stadium-mask)">
+        <use href="#stadium-tower" transform="translate(178 52) scale(.72)" />
+        <use href="#stadium-tower" transform="translate(262 26)" />
+        {/* Stands: the roof line, then the seat rows. */}
+        <path d="M40 150Q190 150 300 96" stroke="var(--secondary)" strokeWidth="1.6" />
+        <path d="M60 160Q200 158 300 116M80 169Q210 166 300 134M100 177Q220 174 300 150" stroke="var(--secondary)" strokeWidth=".8" strokeDasharray="3 3" opacity=".55" />
+        {/* Boundary rope, with the advertising boards in the accent colour. */}
+        <path d="M30 186Q190 184 300 166" stroke="var(--text)" strokeWidth="1.4" />
+        <path d="M30 186Q190 184 300 166" stroke="var(--accent)" strokeWidth="1.4" strokeDasharray="18 10" opacity=".8" />
+        {/* Outfield edge and the pitch. */}
+        <ellipse cx="210" cy="203" rx="120" ry="12" stroke="var(--secondary)" strokeWidth=".9" opacity=".5" />
+        <path d="M196 198h28v10h-28z" stroke="var(--secondary)" strokeWidth=".9" opacity=".6" />
       </g>
-      <path d="M0 196Q183 196 304 179v31H0Z" fill="var(--outfield)" />
-      <path d="M0 201Q216 201 304 181" stroke="var(--secondary)" fill="none" opacity=".4" />
+      <g transform="translate(272 186) rotate(-20)">
+        <circle r="9" fill="var(--accent)" />
+        <path d="M-2.5-8.6Q-5 0-2.5 8.6M2.5-8.6Q5 0 2.5 8.6" stroke="var(--surface)" strokeWidth=".9" strokeDasharray="1.4 1.2" />
+      </g>
     </svg>
   );
 }
