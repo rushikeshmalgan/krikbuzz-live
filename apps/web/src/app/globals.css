@@ -522,6 +522,13 @@ header h1 svg {
   background: var(--wicket);
 }
 
+/* An AI-written commentary line: outlined, so it never reads as a boundary or wicket tag. */
+.tag.ai {
+  background: transparent;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
 /* Commentary */
 .commentary {
   padding: 0 var(--gutter);
@@ -1100,6 +1107,12 @@ body:has(.chat-view) {
 .chat-view .banner:not(:empty) {
   bottom: auto;
   top: var(--header-height);
+}
+
+.skeleton .waking {
+  padding: var(--space-lg) var(--gutter);
+  color: var(--secondary);
+  font-size: var(--size-caption);
 }
 
 .skeleton div {

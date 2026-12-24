@@ -250,6 +250,33 @@ describe('Ask without an LLM (no LLM_API_KEY)', () => {
     expect(await askerWith(null, factsWith(notStarted)).ask('demo', question)).toBe(expected);
   });
 
+  // In a break, the answer says so first: nothing is happening, and when it will.
+  it('in the break before a match, says when it starts and who bats first', async () => {
+    const upcoming: Situation = { ...notStarted, pause: { status: 'upcoming', secondsLeft: 18 } };
+
+    expect(await askerWith(null, factsWith(upcoming)).ask('demo', "What's the score?")).toBe(
+      'The next match starts in 18 seconds. India bat first.',
+    );
+  });
+
+  it('in the innings break, says so and when innings 2 starts, then the chase', async () => {
+    const inningsBreak: Situation = {
+      innings: 2,
+      battingTeam: 'Australia',
+      runs: 0,
+      wickets: 0,
+      overs: '0.0',
+      runRate: null,
+      started: true,
+      chase: { target: 42, runsNeeded: 42, ballsLeft: 30, requiredRate: 8.4 },
+      pause: { status: 'innings_break', secondsLeft: 1 },
+    };
+
+    expect(await askerWith(null, factsWith(inningsBreak)).ask('demo', 'What is the target?')).toBe(
+      'It’s the innings break: innings 2 starts in 1 second. Australia are 0/0 after 0.0 overs. Australia need 42 runs from 30 balls to reach the target of 42 (required run rate 8.4).',
+    );
+  });
+
   it('says AI is unavailable for any other question', async () => {
     expect(await askerWith(null).ask('demo', 'Who has hit the most sixes?')).toBe(
       "AI answers aren't available right now. I can still tell you the score, overs, run rate and target.",

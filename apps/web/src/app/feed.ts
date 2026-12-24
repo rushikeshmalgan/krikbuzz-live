@@ -29,6 +29,11 @@ export const reconnecting = 'Reconnecting…';
 // A drop shorter than this (a network blip, a server deploy's switch) never shows a banner.
 export const BANNER_DELAY_MS = 1000;
 
+// Waits before each retry of the first load: 60 s in all, as long as a free Render server can
+// take to wake (render.com/docs/free). Render can answer at once while it wakes, so the waits
+// alone must cover that minute; a try that hangs instead ends at api()'s 15 s timeout.
+export const FIRST_LOAD_RETRIES_MS = [2000, 4000, 8000, 16_000, 30_000];
+
 // After a reconnect: replay_done's count is the deliveries this fan missed and has now received.
 export function recoveredBanner(count: number) {
   if (count === 0) return 'Back online';
@@ -74,6 +79,9 @@ export function subscribe(onChange: (state: FeedState) => void) {
   // From a drop until the replay_done of the connection that recovers. The reconnecting banner
   // shows only once this has lasted BANNER_DELAY_MS, so recovery reads this flag, not the banner.
   let recovering = false;
+  // Until this connection's replay_done: its balls are replayed, so they may be older than the
+  // match's latest status.
+  let replaying = true;
 
   function update(changes: Partial<FeedState>) {
     state = { ...state, ...changes };
@@ -85,6 +93,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
   function connect() {
     const ws = new WebSocket(socketUrl(lastSeq()));
     socket = ws;
+    replaying = true;
     ws.onmessage = (event) => {
       if (ws !== socket) return;
       let frame: Frame;
@@ -98,6 +107,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
         // The server sends it after the last replayed ball and before any live one, and a
         // failed replay closes the socket instead, so this always means "caught up".
         const { count } = frame;
+        replaying = false;
         if (!recovering || !Number.isSafeInteger(count) || count < 0) return;
         recovering = false;
         clearTimeout(downTimer);
@@ -158,7 +168,14 @@ export function subscribe(onChange: (state: FeedState) => void) {
       }
       if (frame?.type !== 'ball' || !Number.isSafeInteger(frame.seq)) return;
       if (frame.seq <= lastSeq()) return;
-      update({ balls: appendBalls(state.balls, [frame]) });
+      const balls = appendBalls(state.balls, [frame]);
+      // A live ball while stopped: the admin restarted the match, and its match_status went out
+      // before this page joined. (A replayed ball may be older than the stop, so it doesn't count.)
+      if (!replaying && state.match?.status === 'stopped') {
+        update({ balls, match: { ...state.match, status: 'live', resumesAt: null } });
+        return;
+      }
+      update({ balls });
     };
     ws.onclose = ({ code }) => {
       if (ws !== socket) return;
@@ -198,7 +215,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
     connect();
   }
 
-  async function start() {
+  async function start(attempt = 0) {
     try {
       const [matches, balls] = await Promise.all([
         api<Match[]>('/api/matches', { signal: lifetime.signal }),
@@ -214,7 +231,15 @@ export function subscribe(onChange: (state: FeedState) => void) {
       });
       connect();
     } catch {
-      if (!lifetime.signal.aborted) update({ error: 'Couldn’t load the match.' });
+      if (lifetime.signal.aborted) return;
+      // A sleeping server (Render's free plan) can fail or time out while it starts: try again a
+      // few times, with the loading skeleton still up, before asking for a manual Retry.
+      const wait = FIRST_LOAD_RETRIES_MS[attempt];
+      if (wait === undefined) {
+        update({ error: 'Couldn’t load the match.' });
+        return;
+      }
+      retryTimer = setTimeout(() => void start(attempt + 1), wait);
     }
   }
 

@@ -90,6 +90,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       runRate: null,
       started: false,
       chase: null,
+      pause: null,
     });
     expect(lines(facts.text)).toEqual([
       'Match: India v Australia, 5 overs per innings. Status: live.',
@@ -117,6 +118,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       runRate: 13,
       started: true,
       chase: null,
+      pause: null,
     });
     expect(lines(facts.text).slice(3)).toEqual([
       'Innings 1 (now): India 13/1 after 1.0 overs (extras 2), run rate 13.',
@@ -164,6 +166,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       runRate: 15,
       started: true,
       chase: { target: 9, runsNeeded: 4, ballsLeft: 4, requiredRate: 6 },
+      pause: null,
     });
     expect(lines(facts.text).slice(3)).toEqual([
       'Innings 1 (complete): India 8/0 in 1.0 overs, run rate 8.',
@@ -199,6 +202,75 @@ describe.skipIf(testUrl === undefined || testUrl === '')('loadFacts (TEST_DATABA
       '- Innings 1, ball 0.1: A. Thornbury to K. Dhanraj, no run. Score 0/0.',
     ]);
     expect(text).not.toContain('Innings 2');
+  });
+
+  // The break helpers (sim/breaks.ts) time a break from the last ball's created_at.
+  const breaks = { preMatchMs: 20_000, inningsBreakMs: 20_000 };
+  async function lastBallAt(matchId: string): Promise<number> {
+    const { rows } = await pool.query<{ created_at: Date }>(
+      'SELECT created_at FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1',
+      [matchId],
+    );
+    return (rows[0]?.created_at ?? new Date(0)).getTime();
+  }
+
+  it('in the innings break, says so and when innings 2 starts', async () => {
+    // India make 8 in their one over, which ends innings 1.
+    await bowl('tiny', [four, four, dot, dot, dot, dot]);
+    const ended = await lastBallAt('tiny');
+
+    // 14.5 seconds are left: the answer says 15, as a countdown would.
+    const facts = await loadFacts(pool, 'tiny', breaks, new Date(ended + 5_500));
+
+    expect(facts?.situation).toEqual({
+      innings: 2,
+      battingTeam: 'Australia',
+      runs: 0,
+      wickets: 0,
+      overs: '0.0',
+      runRate: null,
+      started: true,
+      chase: { target: 9, runsNeeded: 9, ballsLeft: 6, requiredRate: 9 },
+      pause: { status: 'innings_break', secondsLeft: 15 },
+    });
+    expect(lines(facts?.text ?? '')[0]).toBe(
+      'Match: India v Australia, 1 overs per innings. Status: innings break; innings 2 starts in 15 seconds.',
+    );
+    // Once the break is over, play is due: no break any more.
+    const after = await loadFacts(pool, 'tiny', breaks, new Date(ended + 20_000));
+    expect(after?.situation.pause).toBeNull();
+    expect(lines(after?.text ?? '')[0]).toContain('Status: live.');
+  });
+
+  it('in the break before the next match, says when it starts', async () => {
+    // A whole match: India 8, Australia pass it with a third four. The result ball moves the
+    // match to the next cycle, which has no balls yet.
+    await bowl('tiny', [four, four, dot, dot, dot, dot, four, four, four]);
+    const ended = await lastBallAt('tiny');
+
+    const facts = await loadFacts(pool, 'tiny', breaks, new Date(ended + 2_000));
+
+    expect(facts?.situation).toMatchObject({
+      innings: 1,
+      battingTeam: 'India',
+      started: false,
+      chase: null,
+      pause: { status: 'upcoming', secondsLeft: 18 },
+    });
+    expect(lines(facts?.text ?? '')[0]).toBe(
+      'Match: India v Australia, 1 overs per innings. Status: break before the next match, whose first ball is due in 18 seconds.',
+    );
+  });
+
+  it('gives no break while the admin has stopped the match', async () => {
+    await bowl('tiny', [four, four, dot, dot, dot, dot]);
+    const ended = await lastBallAt('tiny');
+    await pool.query("UPDATE matches SET status = 'stopped' WHERE id = 'tiny'");
+
+    const facts = await loadFacts(pool, 'tiny', breaks, new Date(ended + 5_000));
+
+    expect(facts?.situation.pause).toBeNull();
+    expect(lines(facts?.text ?? '')[0]).toContain('Status: stopped (paused by the admin).');
   });
 
   it('says when the match is stopped', async () => {

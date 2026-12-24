@@ -41,6 +41,28 @@ export function skipLocked(target: Over | null, locked: Over | undefined): Over 
   return locked.innings === 1 ? { cycle: locked.cycle, innings: 2, over: 1 } : null;
 }
 
+// The message after a 409 OVER_LOCKED: which over started, and which one the panel now offers
+// (skipLocked's answer), or that the game's last over has started.
+export function lockedMessage(locked: Over): string {
+  const started = `Over ${locked.over} started.`;
+  const next = skipLocked(locked, locked);
+  if (!next) return `${started} That was the last over of this game: picks reopen next match.`;
+  if (next.innings !== locked.innings) return `${started} Pick over 1 of the 2nd innings.`;
+  return `${started} Pick over ${next.over}.`;
+}
+
+// The server's leaderboard lists the top 50 (predictions/leaderboard.ts, TOP).
+export const LEADERBOARD_SIZE = 50;
+
+// The signed-in fan's line under a leaderboard that doesn't list them; null when it does, when
+// nobody is signed in, or when the board is empty (its own text says so).
+export function ownRankNote(rows: { userId: string }[], userId: string | undefined): string | null {
+  if (!userId || !rows.length || rows.some((row) => row.userId === userId)) return null;
+  return rows.length >= LEADERBOARD_SIZE
+    ? `You: not in the top ${LEADERBOARD_SIZE} yet`
+    : 'You: not ranked yet';
+}
+
 export function pointsFor(pick: Bucket, result: Bucket): number {
   if (pick === result) return 10;
   return Math.abs(buckets.indexOf(pick) - buckets.indexOf(result)) === 1 ? 3 : 0;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Session } from './api';
 import { mergeMessages, messageLength, type ChatMessage } from './chat-messages';
+import { singleFlight } from './single-flight';
 import { useSnapshot } from './use-snapshot';
 
 type ChatProps = {
@@ -36,6 +37,8 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
   const [sent, setSent] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
+  // A double tap on Send posts one message: the second tap comes before `pending` re-renders.
+  const [once] = useState(singleFlight);
   const [error, setError] = useState('');
   const { wait } = cooldown;
   const log = useRef<HTMLDivElement>(null);
@@ -55,12 +58,16 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
     event.preventDefault();
     if (!session) return onSignIn();
     if (pending || wait || !valid) return;
+    await once(() => post(session, draft.trim()));
+  }
+
+  async function post(session: Session, text: string) {
     setPending(true);
     setError('');
     try {
       const { message } = await api<{ message: ChatMessage }>('/api/matches/demo/chat', {
         token: session.token,
-        body: { text: draft.trim() },
+        body: { text },
       });
       follow.current = true;
       setSent((items) => mergeMessages(items, [message]));

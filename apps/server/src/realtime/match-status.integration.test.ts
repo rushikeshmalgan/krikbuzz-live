@@ -4,6 +4,7 @@
 import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { signAccessToken } from '../auth/tokens.js';
 import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
@@ -103,5 +104,44 @@ describe.skipIf(testUrl === undefined || testUrl === '')('match_status (TEST_DAT
       { type: 'match_status', status: 'live', resumesAt: null },
     ]);
     expect(messages.at(-1)).toMatchObject({ type: 'ball', seq: lastSeq + 1, innings: 2 });
+  });
+
+  it('an admin stop, start or reset reaches the fans as match_status, with the status GET shows', async () => {
+    const config = loadConfig({ ...TEST_ENV, INNINGS_BREAK_MS: '10000' });
+    const server = await startServer({ ...config, databaseUrl: testUrl ?? '', port: 0 });
+    running = server;
+    const admin = signAccessToken(
+      { id: '00000000-0000-4000-8000-0000000000ad', role: 'admin' },
+      TEST_ENV.JWT_SECRET,
+    );
+    const statuses: Message[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?matchId=demo`);
+    sockets.push(ws);
+    ws.on('message', (data) => {
+      if (!Buffer.isBuffer(data)) throw new Error('expected a Buffer (ws binaryType "nodebuffer")');
+      const message = JSON.parse(data.toString('utf8')) as Message;
+      if (message.type === 'match_status') statuses.push(message);
+    });
+    await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
+
+    const answers: unknown[] = [];
+    for (const action of ['stop', 'start', 'reset']) {
+      const response = await fetch(`http://127.0.0.1:${server.port}/api/matches/demo/simulate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${admin}` },
+        body: JSON.stringify({ action }),
+      });
+      expect(response.status).toBe(200);
+      const { match } = (await response.json()) as { match: { status: string } };
+      answers.push(match.status);
+    }
+
+    await vi.waitFor(() => expect(statuses).toHaveLength(3));
+    expect(answers).toEqual(['stopped', 'live', 'live']);
+    expect(statuses).toEqual([
+      { type: 'match_status', status: 'stopped', resumesAt: null },
+      { type: 'match_status', status: 'live', resumesAt: null },
+      { type: 'match_status', status: 'live', resumesAt: null },
+    ]);
   });
 });

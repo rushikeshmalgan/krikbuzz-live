@@ -7,6 +7,7 @@
 // matches row: they tell "not playing in this match" apart from "hasn't batted yet".
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { breakAt, NO_BREAKS, type Breaks, type BreakStatus } from '../sim/breaks.js';
 import { whatHappened } from '../sim/commentary.js';
 import { parseState, type TeamSheet } from '../sim/engine.js';
 import { formatOvers, runRate } from '../sim/score.js';
@@ -29,6 +30,9 @@ export interface Situation {
   runRate: number | null; // null before the innings' first legal ball
   started: boolean; // false before the match's first ball (a wide counts)
   chase: Chase | null; // innings 2 only
+  // A break between play right now, as GET /api/matches shows it, with the whole seconds until
+  // the next ball. Absent or null while play is on or due, or the admin has stopped the match.
+  pause?: { status: BreakStatus; secondsLeft: number } | null;
 }
 
 export interface MatchFacts {
@@ -49,12 +53,15 @@ export interface MatchFacts {
 // - recent: the last 12 balls, oldest first.
 const FACTS_SQL = `
   WITH m AS (
-    SELECT id, team_a, team_b, status, cycle, overs_per_innings, state
+    SELECT id, team_a, team_b, status, cycle, overs_per_innings, state, last_seq
     FROM matches WHERE id = $1
   ), b AS (
     SELECT balls.* FROM balls JOIN m ON balls.match_id = m.id AND balls.cycle = m.cycle
   )
   SELECT m.team_a, m.team_b, m.status, m.overs_per_innings, m.state,
+    -- The latest ball, of any cycle: when a break began (sim/breaks.ts).
+    (SELECT created_at FROM balls WHERE balls.match_id = m.id AND balls.seq = m.last_seq)
+      AS last_ball_at,
     (SELECT coalesce(json_agg(t ORDER BY t.innings), '[]'::json) FROM (
        SELECT innings,
               (array_agg(score_runs ORDER BY seq DESC))[1] AS runs,
@@ -89,6 +96,7 @@ interface FactsRow {
   status: string;
   overs_per_innings: number;
   state: unknown;
+  last_ball_at?: Date | null;
   innings: unknown;
   batters: unknown;
   bowlers: unknown;
@@ -189,7 +197,7 @@ function ballText(ball: z.infer<typeof recentBall>): string {
   return `Innings ${ball.innings}, ball ${number}${ball.legal ? '' : ' (extra delivery)'}: ${ball.bowler} to ${ball.batter}, ${happened} Score ${ball.score_runs}/${ball.score_wkts}.`;
 }
 
-function factsFrom(row: FactsRow): MatchFacts {
+function factsFrom(row: FactsRow, breaks: Breaks, at: Date): MatchFacts {
   const state = parseState(row.state);
   const teams: [string, string] = [row.team_a, row.team_b];
   const sheets = [teamSheet(row.team_a), teamSheet(row.team_b)] as const;
@@ -219,7 +227,23 @@ function factsFrom(row: FactsRow): MatchFacts {
       ? chaseOf(state.firstInningsRuns + 1, now, row.overs_per_innings)
       : null;
 
-  const status = row.status === 'live' ? 'live' : 'stopped (paused by the admin)';
+  const current =
+    row.status === 'live' ? breakAt(row.state, row.last_ball_at ?? null, breaks, at) : null;
+  const pause =
+    current === null
+      ? null
+      : {
+          status: current.status,
+          secondsLeft: Math.max(1, Math.ceil((current.resumesAt.getTime() - at.getTime()) / 1000)),
+        };
+  const status =
+    row.status !== 'live'
+      ? 'stopped (paused by the admin)'
+      : pause === null
+        ? 'live'
+        : pause.status === 'upcoming'
+          ? `break before the next match, whose first ball is due in ${count(pause.secondsLeft, 'second')}`
+          : `innings break; innings 2 starts in ${count(pause.secondsLeft, 'second')}`;
   const lines = [
     `Match: ${teams[0]} v ${teams[1]}, ${row.overs_per_innings} overs per innings. Status: ${status}.`,
     ...sheets.map((sheet) => `Players, ${sheet.name}: ${playersOf(sheet).join(', ')}.`),
@@ -267,14 +291,22 @@ function factsFrom(row: FactsRow): MatchFacts {
       runRate: runRate(now.runs, now.legal_balls),
       started: recent.length > 0,
       chase,
+      pause,
     },
     text: lines.join('\n'),
   };
 }
 
 // null when the match doesn't exist.
-export async function loadFacts(pool: Pool, matchId: string): Promise<MatchFacts | null> {
+// breaks: PRE_MATCH_MS and INNINGS_BREAK_MS (server.ts passes the config), to tell a break from
+// a match about to start.
+export async function loadFacts(
+  pool: Pool,
+  matchId: string,
+  breaks: Breaks = NO_BREAKS,
+  at: Date = new Date(),
+): Promise<MatchFacts | null> {
   const { rows } = await pool.query<FactsRow>(FACTS_SQL, [matchId]);
   const row = rows[0];
-  return row === undefined ? null : factsFrom(row);
+  return row === undefined ? null : factsFrom(row, breaks, at);
 }

@@ -17,6 +17,7 @@ export function createMatchesRouter({
   jwtSecret,
   breaks,
   viewers,
+  onStatus,
 }: {
   pool: Pool;
   jwtSecret: string;
@@ -24,6 +25,9 @@ export function createMatchesRouter({
   breaks: Breaks;
   // Open sockets watching a match in this process (hub.fanCount): the live viewer count.
   viewers: (matchId: string) => number;
+  // After an admin's stop, start or reset: tells the match's fans (app.ts: a match_status
+  // broadcast).
+  onStatus: (match: MatchSummary) => void;
 }): Router {
   const router = Router();
   const withViewers = (match: MatchSummary) => ({ ...match, viewers: viewers(match.id) });
@@ -56,6 +60,8 @@ export function createMatchesRouter({
       if (match === null) {
         throw matchNotFound();
       }
+      // The update has committed, so fans never hear of a status the database doesn't have.
+      onStatus(match);
       res.status(200).json({ match: withViewers(match) });
     },
   );

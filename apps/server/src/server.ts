@@ -74,7 +74,10 @@ export function startServer(
   const pool = createPool(config.databaseUrl);
   // Before the app: chat broadcasts through it. Its heartbeat starts only once we listen.
   const hub = createHub();
-  const asker = createAsker({ loadFacts: (matchId) => loadFacts(pool, matchId), provider: llm });
+  const asker = createAsker({
+    loadFacts: (matchId) => loadFacts(pool, matchId, config.simulator),
+    provider: llm,
+  });
   const app = createApp({ config, pool, hub, moderator, asker });
   const httpServer = createServer(app);
 

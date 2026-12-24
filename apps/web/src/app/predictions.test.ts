@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Ball, Match } from './match';
 import { scorePicks, voidPicks, type SavedPick } from './pick-history';
-import { nextOver, pointsFor, skipLocked } from './predictions';
+import { lockedMessage, nextOver, ownRankNote, pointsFor, skipLocked } from './predictions';
 
 const match: Match = {
   id: 'demo',
@@ -151,4 +151,24 @@ it('marks a pick void once its innings has ended without bowling its over, and k
   ];
   expect(voidPicks([pick(2, 2)], chase)[0]?.void).toBe(true);
   expect(voidPicks([], [])).toEqual([]);
+});
+
+it('names the over the panel offers after a 409 OVER_LOCKED, the final over of the game included', () => {
+  expect(lockedMessage({ cycle: 3, innings: 1, over: 2 })).toBe('Over 2 started. Pick over 3.');
+  expect(lockedMessage({ cycle: 3, innings: 1, over: 5 })).toBe(
+    'Over 5 started. Pick over 1 of the 2nd innings.',
+  );
+  expect(lockedMessage({ cycle: 3, innings: 2, over: 4 })).toBe('Over 4 started. Pick over 5.');
+  expect(lockedMessage({ cycle: 3, innings: 2, over: 5 })).toBe(
+    'Over 5 started. That was the last over of this game: picks reopen next match.',
+  );
+});
+
+it('tells a signed-in fan the board does not list them yet, and says nothing otherwise', () => {
+  const rows = (count: number) => Array.from({ length: count }, (_, i) => ({ userId: `u${i}` }));
+  expect(ownRankNote(rows(3), 'me')).toBe('You: not ranked yet');
+  expect(ownRankNote(rows(50), 'me')).toBe('You: not in the top 50 yet');
+  expect(ownRankNote([...rows(2), { userId: 'me' }], 'me')).toBeNull();
+  expect(ownRankNote(rows(3), undefined)).toBeNull();
+  expect(ownRankNote([], 'me')).toBeNull();
 });

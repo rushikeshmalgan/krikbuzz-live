@@ -13,6 +13,7 @@ import { logProxyChain } from './http/proxy-chain.js';
 import { createMatchesRouter } from './matches/routes.js';
 import { createPredictionsRouter } from './predictions/routes.js';
 import type { Hub } from './realtime/hub.js';
+import { summaryStatusMessage } from './realtime/match-status.js';
 
 export interface AppDependencies {
   config: Config;
@@ -33,7 +34,10 @@ export function createApp({
   pool,
   hub,
   moderator,
-  asker = createAsker({ loadFacts: (matchId) => loadFacts(pool, matchId), provider: null }),
+  asker = createAsker({
+    loadFacts: (matchId) => loadFacts(pool, matchId, config.simulator),
+    provider: null,
+  }),
 }: AppDependencies): Express {
   const app = express();
 
@@ -71,6 +75,9 @@ export function createApp({
       jwtSecret: config.jwtSecret,
       breaks: config.simulator,
       viewers: (matchId) => hub.fanCount(matchId),
+      onStatus: (match) => {
+        hub.broadcast(match.id, summaryStatusMessage(match));
+      },
     }),
   );
   app.use('/api/matches', createPredictionsRouter({ pool, jwtSecret: config.jwtSecret }));

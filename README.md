@@ -14,6 +14,8 @@ Built for the AccioJob India AI Open, Round 2.
 
 - Fan: sign up in the web app with any email, a name and a password of at least 8 characters, or use `POST /api/auth/signup`.
 - Admin (can start, stop and reset the match with `POST /api/matches/demo/simulate`): _to be added by the author before submission._
+- **After grading, rotate the admin password**: run `npm run admin:reset-password` with `DATABASE_URL` (the production database) and the new `ADMIN_PASSWORD` set in the shell for that one command, not in `.env` (a later `npm run dev` would bowl into production). Deploys keep it: the seed never changes an existing admin. Tokens already issued stay valid for up to 7 days; to end them at once, also change `JWT_SECRET` on Render (this signs every fan out).
+- Keeping it live until 31 Jan 2027 on free plans (Render sleeps after 15 idle minutes; Supabase pauses a project after 7 quiet days; one free Render service per workspace): see [Free hosting](docs/ARCHITECTURE.md#free-hosting-until-31-jan-2027-limits-restarts-and-storage-24-dec-night).
 
 ## Feature status (24 Dec 2026)
 

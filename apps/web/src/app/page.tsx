@@ -165,6 +165,13 @@ function Commentary({ balls }: { balls: Ball[] }) {
                     {tag}
                   </span>
                 )}
+                {ball.commentarySource === 'ai' && (
+                  // The line was written by the LLM from this ball's facts (template lines have none).
+                  <span className="tag ai" title="Written by AI from this ball's facts">
+                    <span aria-hidden="true">AI</span>
+                    <span className="sr-only">AI commentary:</span>
+                  </span>
+                )}
                 {ball.commentary ?? `${ball.bowler} to ${ball.batter}, ${deliveryLabel(ball)}`}
               </p>
             </li>
@@ -176,9 +183,18 @@ function Commentary({ balls }: { balls: Ball[] }) {
 }
 
 function Loading() {
+  // A sleeping free-plan server can take up to a minute to answer (feed.ts retries meanwhile):
+  // after a few seconds, say so instead of leaving a silent skeleton.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+
   return (
     <div className="skeleton" role="status">
       <span className="sr-only">Loading match</span>
+      {slow && <p className="waking">Waking up the live server. This can take up to a minute.</p>}
       <div>
         <i />
         <i />
@@ -209,7 +225,8 @@ export default function HomePage() {
   const { picks, remember } = usePickHistory(session?.user.id, feed.scores, feed.balls);
   const cooldown = useChatCooldown(session?.user.id);
   const live = tab === 'Live';
-  const stopped = match?.status === 'stopped' && (balls.at(-1)?.seq ?? 0) <= match.lastSeq;
+  // An admin stop (match_status, or the list); a live ball after the replay clears it (feed.ts).
+  const stopped = match?.status === 'stopped';
   const now = useNow(Boolean(match?.resumesAt));
   const notice = match && !error && now !== null ? breakNotice(match, balls, now) : null;
 
@@ -274,6 +291,12 @@ export default function HomePage() {
         <div className="banner" role="status">
           {banner}
         </div>
+        {!banner && match && !error && stopped && (
+          // The socket is fine; the organiser has paused play. Not "Reconnecting".
+          <div className="banner" role="status">
+            Match paused
+          </div>
+        )}
         {!banner && notice && (
           // role=timer: read on request, not announced every second.
           <div className="banner" role="timer">

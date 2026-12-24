@@ -172,6 +172,26 @@ it('applies match_status to the match: a break with resumesAt, then live again',
   stop();
 });
 
+it('shows an admin stop at once, and goes live again only on a new ball after the replay', async () => {
+  const { state, stop } = await start();
+  sockets[0]!.emit({ type: 'replay_done', count: 0 });
+  sockets[0]!.emit({ type: 'match_status', status: 'stopped', resumesAt: null });
+  expect(state().match?.status).toBe('stopped');
+
+  // A reconnect replays what was missed: old balls say nothing about a restart.
+  sockets[0]!.onclose!({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(1000);
+  const again = sockets[1]!;
+  again.sendFrame(2);
+  expect(state().match?.status).toBe('stopped');
+  // Caught up, a new ball means the match was restarted (and its live message was missed).
+  again.emit({ type: 'replay_done', count: 1 });
+  again.sendFrame(3);
+  expect(state().match).toMatchObject({ status: 'live', resumesAt: null });
+  expect(state().balls.map((b) => b.seq)).toEqual([1, 2, 3]);
+  stop();
+});
+
 it('shows the server viewer count, hides it after a drop, and ignores old sockets and bad values', async () => {
   const { state, stop } = await start();
   const first = sockets[0]!;
@@ -400,4 +420,66 @@ it('caps the retry window at ten seconds and cancels retries on cleanup', async 
   stop();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(sockets).toHaveLength(7);
+});
+
+// Render's free plan sleeps when idle: the first load can fail while the server starts.
+async function startCold(failures: number) {
+  vi.useFakeTimers();
+  vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test');
+  vi.stubEnv('NEXT_PUBLIC_WS_URL', 'wss://api.test/ws');
+  vi.stubGlobal('WebSocket', FakeSocket);
+  let calls = 0;
+  const fetches = vi.fn(async (url: string) => {
+    calls += 1;
+    // Two requests per attempt: the matches list and the balls.
+    if (calls <= failures * 2) return new Response('', { status: 503 });
+    if (new URL(url).pathname === '/api/matches') {
+      return Response.json([
+        { id: 'demo', cycle: 1, teamA: 'India', teamB: 'Australia', status: 'live', lastSeq: 1 },
+      ]);
+    }
+    return Response.json({ balls: [ball(1)] });
+  });
+  vi.stubGlobal('fetch', fetches);
+  const { subscribe } = await import('./feed');
+  const changed = vi.fn<Parameters<typeof subscribe>[0]>();
+  const stop = subscribe(changed);
+  await vi.advanceTimersByTimeAsync(0);
+  return { fetches, stop, state: () => changed.mock.lastCall?.[0] };
+}
+
+// Render answers quickly while a sleeping server wakes (about a minute), so even tries that fail
+// at once must span that minute: waits of 2, 4, 8, 16 and 30 s.
+it('retries a failed first load for about a minute, then shows the error with Retry', async () => {
+  const { fetches, stop, state } = await startCold(6);
+  expect(fetches).toHaveBeenCalledTimes(2);
+  expect(state()?.error ?? null).toBeNull();
+  for (const [seconds, calls] of [
+    [2, 4],
+    [4, 6],
+    [8, 8],
+    [16, 10],
+    [30, 12],
+  ] as const) {
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    expect(fetches).toHaveBeenCalledTimes(calls - 2);
+    expect(state()?.error ?? null).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetches).toHaveBeenCalledTimes(calls);
+  }
+  expect(state()?.error).toBe('Couldn’t load the match.');
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(fetches).toHaveBeenCalledTimes(12);
+  expect(sockets).toHaveLength(0);
+  stop();
+});
+
+it('connects once a retried first load succeeds, with no error shown', async () => {
+  const { stop, state } = await startCold(1);
+  expect(sockets).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(state()?.match?.id).toBe('demo');
+  expect(state()?.error).toBeNull();
+  expect(sockets).toHaveLength(1);
+  stop();
 });

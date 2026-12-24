@@ -10,6 +10,7 @@ import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
 import { startServer, type RunningServer } from '../server.js';
+import { createSimulator } from '../sim/simulator.js';
 import { TEST_ENV } from '../testing/env.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
 import { AI_FAILED } from './ask.js';
@@ -107,6 +108,29 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       expect(reply.body).toEqual({
         answer: 'No ball has been bowled yet in this match. India bat first.',
       });
+    });
+
+    it('in a break, says so: the server gives Ask the configured break lengths', async () => {
+      // 'tiny' has 1 over an innings: six balls end innings 1, and the innings break begins.
+      await pool.query(
+        `INSERT INTO matches (id, team_a, team_b, status, cycle, last_seq, overs_per_innings, state)
+         VALUES ('tiny', 'India', 'Australia', 'live', 1, 0, 1, '{}')`,
+      );
+      const simulator = createSimulator({ pool, matchId: 'tiny', intervalMs: 2500 });
+      for (let i = 0; i < 6; i += 1) {
+        await simulator.tick();
+      }
+      server = await startServer(
+        { ...config, simulator: { ...config.simulator, inningsBreakMs: 60_000 } },
+        { llm: null },
+      );
+
+      const reply = await ask(fan, { question: "What's the score?" }, 'tiny');
+
+      expect(reply.status).toBe(200);
+      expect((reply.body as { answer: string }).answer).toMatch(
+        /^It’s the innings break: innings 2 starts in \d+ seconds\. Australia are 0\/0 after 0\.0 overs\.$/,
+      );
     });
 
     it('answers with the LLM when one is configured', async () => {

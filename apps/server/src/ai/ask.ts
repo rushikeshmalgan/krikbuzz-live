@@ -63,11 +63,20 @@ function count(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-// Before the first ball there is no score to give, only who bats first.
-const scoreLine = (s: Situation): string =>
-  s.started
+// Before the first ball there is no score to give, only who bats first. In a break, the answer
+// says so first: a fan asking for the score between innings hears why nothing is happening.
+function scoreLine(s: Situation): string {
+  if (s.pause?.status === 'upcoming') {
+    return `The next match starts in ${count(s.pause.secondsLeft, 'second')}. ${s.battingTeam} bat first.`;
+  }
+  const score = s.started
     ? `${s.battingTeam} are ${s.runs}/${s.wickets} after ${s.overs} overs.`
     : `No ball has been bowled yet in this match. ${s.battingTeam} bat first.`;
+  if (s.pause?.status === 'innings_break') {
+    return `It’s the innings break: innings 2 starts in ${count(s.pause.secondsLeft, 'second')}. ${score}`;
+  }
+  return score;
+}
 
 const runRateLine = (s: Situation): string =>
   s.runRate === null ? 'There is no run rate yet.' : `The run rate is ${s.runRate}.`;

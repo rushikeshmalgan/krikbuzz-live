@@ -19,6 +19,8 @@ const testUrl = process.env.TEST_DATABASE_URL;
 
 const dot: Outcome = { kind: 'runs', runs: 0 };
 const four: Outcome = { kind: 'runs', runs: 4 };
+const wide: Outcome = { kind: 'wide' };
+const noBall: Outcome = { kind: 'noball', runs: 0 };
 
 describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABASE_URL)', () => {
   let pool: Pool;
@@ -548,6 +550,115 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
 
       expect(during).toBeNull();
       expect(resumed).toMatchObject({ ball: { seq: 7, innings: 2 }, resumed: true });
+    });
+
+    // A wide or no-ball isn't a ball of the over, but it is a delivery: once one is bowled the
+    // innings is under way, and no simulator may take "over 1, no legal ball yet" for a break.
+    it.each([
+      ['a wide', wide],
+      ['a no-ball', noBall],
+    ])(
+      '%s as the first delivery after the break ends it, for a restarted server too',
+      async (_kind, illegal) => {
+        // India make 8 (target 9), so the extra run of the wide or no-ball doesn't end the chase.
+        const script: Outcome[] = [four, four, dot, dot, dot, dot, illegal];
+        clockAt(t0);
+        const sim = simulator({
+          matchId: 'tiny',
+          breaks,
+          chooseOutcome: () => script.shift() ?? dot,
+        });
+        await ticks(sim, 6);
+
+        clockAt(after(10_000));
+        const first = await sim.tick();
+        // Straight after it, a new simulator (a restart) reads the match from the database: over
+        // 1 with no legal ball, the same as at the start of the break, but one delivery in.
+        const restarted = await simulator({ matchId: 'tiny', breaks }).tick();
+        const next = await sim.tick();
+
+        expect(first).toMatchObject({
+          ball: { seq: 7, innings: 2, over: 1, legal: false },
+          breakAfter: null,
+          resumed: true,
+        });
+        expect(restarted).toMatchObject({
+          ball: { seq: 8, innings: 2, legal: true },
+          resumed: false,
+        });
+        expect(next).toMatchObject({ ball: { seq: 9, innings: 2 } });
+      },
+    );
+
+    it('an admin stop during a break holds play past its end; a start then goes on at once', async () => {
+      clockAt(t0);
+      const sim = simulator({ matchId: 'tiny', breaks });
+      await ticks(sim, 6);
+
+      clockAt(after(4_000));
+      await applySimulateAction(pool, 'tiny', 'stop', breaks);
+      clockAt(after(12_000));
+      const whileStopped = await sim.tick();
+      const storedWhileStopped = await storedSeqs('tiny');
+      await applySimulateAction(pool, 'tiny', 'start', breaks);
+      const afterStart = await sim.tick();
+
+      expect(whileStopped).toBeNull();
+      expect(storedWhileStopped).toHaveLength(6);
+      expect(afterStart).toMatchObject({ ball: { seq: 7, innings: 2, over: 1 }, resumed: true });
+    });
+
+    it('stopped and started again within a break: the break still runs to its end', async () => {
+      clockAt(t0);
+      await ticks(simulator({ matchId: 'tiny', breaks }), 6);
+
+      clockAt(after(4_000));
+      await applySimulateAction(pool, 'tiny', 'stop', breaks);
+      const startedAgain = await applySimulateAction(pool, 'tiny', 'start', breaks);
+      // A new simulator knows nothing in memory: it reads the break from the database.
+      const restarted = simulator({ matchId: 'tiny', breaks });
+      clockAt(after(6_000));
+      const duringBreak = await restarted.tick();
+      clockAt(after(10_000));
+      const resumed = await restarted.tick();
+
+      expect(startedAgain).toMatchObject({
+        status: 'innings_break',
+        resumesAt: after(10_000).toISOString(),
+      });
+      expect(duringBreak).toBeNull();
+      expect(resumed).toMatchObject({ ball: { seq: 7, innings: 2, over: 1 }, resumed: true });
+    });
+
+    // API_SPEC: a reset during a break takes effect when that break would have ended. The
+    // simulator that bowled into the break keeps its end in memory and sleeps until then.
+    it('an admin reset during a break: the new cycle starts when the break would have ended', async () => {
+      clockAt(t0);
+      const sim = simulator({ matchId: 'tiny', breaks });
+      await ticks(sim, 6);
+
+      clockAt(after(3_000));
+      const summary = await applySimulateAction(pool, 'tiny', 'reset', breaks);
+      const during = await sim.tick();
+      clockAt(after(10_000));
+      const first = await sim.tick();
+
+      expect(summary).toMatchObject({ status: 'live', resumesAt: null, cycle: 2 });
+      expect(during).toBeNull();
+      expect(first).toMatchObject({
+        ball: { seq: 7, cycle: 2, innings: 1, over: 1, ballInOver: 1 },
+      });
+    });
+
+    it('after a reset during a break, a restarted server starts the new cycle at once', async () => {
+      clockAt(t0);
+      await ticks(simulator({ matchId: 'tiny', breaks }), 6);
+
+      clockAt(after(3_000));
+      await applySimulateAction(pool, 'tiny', 'reset', breaks);
+      const first = await simulator({ matchId: 'tiny', breaks }).tick();
+
+      expect(first).toMatchObject({ ball: { seq: 7, cycle: 2, innings: 1, over: 1 } });
     });
 
     it('without breaks (tests, PRE_MATCH_MS=0): play goes straight on, as before', async () => {

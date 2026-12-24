@@ -5,7 +5,9 @@ import { type Match } from './match';
 import { overKey, type SavedPick } from './pick-history';
 import {
   buckets,
+  lockedMessage,
   nextOver,
+  ownRankNote,
   pointsFor,
   skipLocked,
   type Bucket,
@@ -20,6 +22,7 @@ function Leaderboard({ live, userId }: { live: Leader[] | null; userId?: string 
   // An update received after opening the tab wins over the in-flight snapshot.
   const [atOpen] = useState(live);
   const rows = live !== atOpen ? live : board.data?.leaderboard;
+  const note = rows ? ownRankNote(rows, userId) : null;
 
   return (
     <section className="rankings" aria-labelledby="ranking-title">
@@ -36,7 +39,7 @@ function Leaderboard({ live, userId }: { live: Leader[] | null; userId?: string 
           Loading rankings…
         </p>
       ) : !rows.length ? (
-        <p className="muted">Rankings appear after the first pick is scored.</p>
+        <p className="muted">No rankings yet. Be the first: predict the next over.</p>
       ) : (
         <table aria-labelledby="ranking-title">
           <thead>
@@ -67,6 +70,7 @@ function Leaderboard({ live, userId }: { live: Leader[] | null; userId?: string 
           </tbody>
         </table>
       )}
+      {note && <p className="muted own-rank">{note}</p>}
     </section>
   );
 }
@@ -124,10 +128,7 @@ export function Predict({ match, feed, session, picks, onSignIn, onPick }: Predi
       const userId = session.user.id;
       if (err instanceof ApiError && err.status === 409 && err.code === 'OVER_LOCKED') {
         setLocked(target);
-        setFailure({
-          userId,
-          message: `Over ${target.over} has started. Pick the next one.`,
-        });
+        setFailure({ userId, message: lockedMessage(target) });
       } else if (
         err instanceof ApiError &&
         err.status === 409 &&
