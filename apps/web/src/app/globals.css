@@ -1,22 +1,27 @@
 /* Theme. Keep all visual values here, including the inline SVG palette. */
 :root {
-  color-scheme: dark;
-  --background: #090e16;
-  --surface: #111925;
-  --raised: #192434;
-  --hairline: #1c2738;
-  --text: #f5f7fa;
-  --secondary: #94a3b8;
-  --accent: #d4f64a;
-  --ink: #0b1220;
-  --wicket: #fb7185;
+  /* Printed scorecard. Red marks live play, wickets and actions. */
+  color-scheme: light;
+  --canvas: #ebe6dc;
+  --background: #fffcf5;
+  --surface: #f9f3e7;
+  --raised: #ede6d9;
+  --hairline: #dad2c3;
+  --text: #211f1d;
+  --secondary: #615c55;
+  --accent: #b51e35;
+  --ink: #fffdf8;
+  --boundary: var(--text);
+  --wicket: var(--accent);
+  --control-edge: #8b8275;
+  --control-fill: #fffefa;
   --clear: transparent;
-  --live-tint: color-mix(in srgb, var(--accent) 10%, transparent);
-  --live-glow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  --live-tint: color-mix(in srgb, var(--accent) 9%, var(--background));
+  --live-glow: none;
   --flag-outline: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
   --divider: color-mix(in srgb, var(--secondary) 32%, transparent);
-  --unbowled: color-mix(in srgb, var(--secondary) 48%, transparent);
-  --banner-shadow: 0 4px 20px color-mix(in srgb, var(--background) 50%, transparent);
+  --unbowled: var(--control-edge);
+  --banner-shadow: 0 4px 20px color-mix(in srgb, var(--text) 16%, transparent);
 
   /* Type */
   --body-font: var(--font-inter), sans-serif;
@@ -88,6 +93,7 @@
   --radius-nav: 0 0 var(--radius-small) var(--radius-small);
   --rule-width: 1px;
   --rule: var(--rule-width) solid var(--hairline);
+  --control-border: var(--rule-width) solid var(--control-edge);
   --page-outline: 0 0 0 var(--rule-width) var(--hairline);
   --unbowled-border: 1.5px dashed var(--unbowled);
   --focus-ring: 2px solid var(--accent);
@@ -120,7 +126,7 @@
   --pulse-opacity: 0.4;
 
   /* Account, prediction and chat controls */
-  --sheet-shade: color-mix(in srgb, var(--background) 76%, transparent);
+  --sheet-shade: color-mix(in srgb, var(--text) 52%, transparent);
   --sheet-height: 95dvh;
   --sheet-radius: 20px;
   --field-height: 48px;
@@ -132,7 +138,7 @@
   --points-width: 18%;
   --composer-max: 8em;
   --notice-height: 1.5em;
-  --muted-action: color-mix(in srgb, var(--text) 55%, var(--raised));
+  --muted-action: var(--secondary);
 
   /* Flags */
   --flag-white: #fff;
@@ -147,24 +153,24 @@
   --stadium-fade:
     radial-gradient(ellipse 332px 120px at left bottom, var(--surface) 71%, transparent),
     linear-gradient(90deg, var(--surface) 53%, transparent 84%);
-  --sky-centre: #335579;
-  --sky-edge: #192a40;
-  --light-centre: #e2f4ff;
-  --light-halo: #8bbfff;
-  --light-beam: #cfe8ff;
-  --lamps: #e1f4ff;
-  --seat-light: #769aba;
-  --seat-shade: #496481;
-  --tower: #101b2c;
-  --tower-edge: #61809e;
-  --tower-brace: #354f6c;
-  --stands: #101c2c;
-  --rail: #40607e;
-  --upper-tier: #98b7c9;
-  --lower-tier: #91aec8;
-  --outfield: #192e34;
+  --sky-centre: #ffd8bc;
+  --sky-edge: #faebda;
+  --light-centre: var(--ink);
+  --light-halo: var(--ink);
+  --light-beam: var(--ink);
+  --lamps: #8f3c31;
+  --seat-light: #c1584a;
+  --seat-shade: #e1997f;
+  --tower: var(--surface);
+  --tower-edge: #925549;
+  --tower-brace: #b57161;
+  --stands: #f9d8c0;
+  --rail: #b04b40;
+  --upper-tier: var(--surface);
+  --lower-tier: var(--ink);
+  --outfield: #f6c7a9;
 
-  background: var(--background);
+  background: var(--canvas);
   color: var(--text);
   font: var(--size-body)/var(--leading-body) var(--body-font);
 }
@@ -189,6 +195,7 @@ nav {
 
 body {
   min-height: var(--page-height);
+  background: var(--background);
   padding-bottom: calc(var(--nav-height) + var(--space-xl) + var(--safe));
   box-shadow: var(--page-outline);
 }
@@ -489,7 +496,7 @@ header svg {
 
 .strip [data-event],
 .tag {
-  background: var(--accent);
+  background: var(--boundary);
   color: var(--ink);
   font-weight: var(--weight-bold);
 }
@@ -763,9 +770,9 @@ body:has(.auth-sheet[open]) {
   min-width: 0;
   min-height: var(--field-height);
   padding: var(--space-lg);
-  background: var(--background);
+  background: var(--control-fill);
   color: var(--text);
-  border: var(--rule);
+  border: var(--control-border);
   border-radius: var(--radius-control);
   font: inherit;
   font-weight: normal;
@@ -845,8 +852,8 @@ body:has(.auth-sheet[open]) {
   place-items: center;
   min-height: var(--choice-height);
   border-radius: var(--radius-control);
-  border: var(--rule);
-  background: var(--raised);
+  border: var(--control-border);
+  background: var(--control-fill);
   font-size: var(--size-compact-score);
 }
 .buckets input:focus-visible + b {

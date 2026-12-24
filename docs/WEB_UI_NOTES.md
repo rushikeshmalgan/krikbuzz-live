@@ -2,7 +2,7 @@
 
 ## 1. Summary
 
-- The Next.js page at `/` follows match `demo` in a centred, mobile-first layout capped at 480px.
+- The Next.js page at `/` follows match `demo` in a cream, ink and red scorecard layout capped at 480px.
 - Live shows the score, chase, current over and newest-first commentary.
 - Fans can sign up, sign in and sign out. Guests can still follow the match, rankings and chat.
 - Predict offers the next unstarted over, personal results and a live leaderboard. Chat shows the latest 50 messages.
@@ -10,7 +10,8 @@
 
 ## 2. Change log
 
-- 2026-12-24 · `HEAD` · Added accounts, moderated chat, predictions and live rankings so fans can participate without losing the score.
+- 2026-12-24 · `HEAD` · Switched to a light printed scorecard palette for daylight reading. Ink boundaries and red wickets make the two events easy to distinguish.
+- 2026-12-24 · `3c10b23` · Added accounts, moderated chat, predictions and live rankings so fans can participate without losing the score.
 - 2026-12-23 · `9d2bede` · Verified the local server contract, corrected legal extras and finished overs, stopped permanent reconnect loops, added full jitter and centralised the theme for the next redesign.
 - 2026-12-23 · `b71a1fb` · Added this handover so the merge agent can check the web changes and replay dependencies.
 - 2026-12-23 · `0119938` · Built the Live screen, placeholder tabs, feed and tests so fans can follow the demo across disconnects.
@@ -41,7 +42,7 @@ Paths relative to `apps/web/`.
 - `src/app/feed.test.ts` — Mocked socket events, cycle binding, recovery, close codes, jitter and cleanup.
 - `src/app/match.test.ts` — Chase, extras, over slots, duplicates and cycle tests.
 - `src/app/layout.tsx` — Metadata, local fonts and global stylesheet import.
-- `src/app/globals.css` — Edit the first `:root` block for colours, typography, spacing, sizes, radii and illustration colours.
+- `src/app/globals.css` — Edit the first `:root` block for the paper, ink, cricket-ball red, stadium, control colours, typography, spacing, sizes and radii.
 - `src/app/icons.tsx` — Inline SVG brand, tab icons and India/Australia flags.
 - `src/app/stadium.tsx` — Replaces `src/app/stadium.svg`. The inline scoreboard illustration inherits theme variables.
 - `src/app/fonts/barlow-condensed-600.woff2` — Semibold numbers.
@@ -162,6 +163,8 @@ Sign up, send a chat message and verify a second browser sees it once. Choose a 
 
 **Local results (24 December 2026)**
 
+- The light palette gives main text on paper 16.0:1 contrast. Red text on the selected tint measures 5.5:1 and control edges against the cream surface measure 3.4:1.
+- Checked the new colours on Live during a chase, the auth sheet, selected and disabled prediction controls, the highlighted ranking and Chat. No horizontal overflow at 390px or 1280px.
 - Ran the production app against unmodified server `ab73fdb` with disposable PostgreSQL and Chromium at 390px and 1280px. Verified guest access, keyboard controls, signup, login, sign-out, reload, denied storage and 401 recovery.
 - Verified socket delivery and deduplication, Unicode length, real 422 and 429 responses, countdown expiry, both 409 responses, saved picks, live scoring and ranking updates.
 - Interrupted chat and ranking reads recovered with Retry. After a socket close and offline interval, Chat picked up the missed message exactly once.
