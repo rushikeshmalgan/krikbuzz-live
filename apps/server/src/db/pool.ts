@@ -42,6 +42,13 @@ export function createPool(databaseUrl: string): pg.Pool {
     ssl: sslOptionsFor(databaseUrl),
     // Small on purpose: Supabase's free session pooler allows few connections.
     max: 5,
+    // How long a connection may sit unused before pg closes it (default 10 s). No query runs
+    // during a 20 s pre-match break, so with the default the first ball after it opened a new
+    // connection to Supabase (TCP, TLS and the password exchange, about 7 round trips): 853 ms
+    // on the server, against 122 ms for the other balls (measured live, 25 Dec). 60 s outlasts
+    // both default breaks (20 s and 10 s) and still closes a connection left idle for long,
+    // e.g. while an admin has stopped play.
+    idleTimeoutMillis: 60_000,
     // Pipeline mode: pg sends a query as soon as it is called, without waiting for the answer
     // to the one before on the same connection. Code that awaits each query works as before.
     // The simulator sends the four queries of a ball that opens and ends its over together,

@@ -2,6 +2,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../config.js';
+import { TEST_ENV } from '../testing/env.js';
 import { createPool, sslOptionsFor } from './pool.js';
 
 const SUPABASE_URL =
@@ -42,5 +44,19 @@ describe('sslOptionsFor', () => {
 describe('createPool', () => {
   it('refuses an sslmode parameter, because it would override the SSL settings in code', () => {
     expect(() => createPool(`${SUPABASE_URL}?sslmode=require`)).toThrow(/sslmode/);
+  });
+
+  // pg closes a connection after 10 s unused by default. The pre-match break is 20 s, so the
+  // ball after it waited for a new connection to Supabase (853 ms against 122 ms: pool.ts).
+  it('keeps idle connections open through the default breaks', async () => {
+    const { simulator } = loadConfig(TEST_ENV);
+    const pool = createPool('postgres://u:p@localhost:5432/krikbuzz_test');
+    try {
+      expect(pool.options.idleTimeoutMillis).toBeGreaterThan(
+        Math.max(simulator.preMatchMs, simulator.inningsBreakMs),
+      );
+    } finally {
+      await pool.end();
+    }
   });
 });
