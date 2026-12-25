@@ -8,7 +8,7 @@ import { chipKind } from './ball-chip';
 import { breakNotice } from './break-notice';
 import { Chat, useChatCooldown } from './chat';
 import { initialFeed, reconnecting, subscribe } from './feed';
-import { Brand, TabIcon, TeamFlag } from './icons';
+import { Brand, TabIcon, TeamFlag, ThemeIcon } from './icons';
 import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from './match';
 import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
@@ -48,16 +48,11 @@ function ThemeToggle() {
     <button type="button" className="theme-toggle" onClick={toggle}>
       <span className="to-dark" title="Switch to dark mode">
         <span className="sr-only">Switch to dark mode</span>
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2Z" />
-        </svg>
+        <ThemeIcon to="dark" />
       </span>
       <span className="to-light" title="Switch to light mode">
         <span className="sr-only">Switch to light mode</span>
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5" />
-        </svg>
+        <ThemeIcon to="light" />
       </span>
     </button>
   );

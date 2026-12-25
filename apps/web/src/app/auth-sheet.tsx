@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Session } from './api';
+import { CloseIcon } from './icons';
 
 type AuthSheetProps = {
   onClose: () => void;
@@ -74,15 +75,7 @@ export function AuthSheet({ onClose, onSignedIn }: AuthSheetProps) {
       <div className="sheet-heading">
         <h2 id="auth-title">{title}</h2>
         <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          >
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
+          <CloseIcon />
         </button>
       </div>
       <form method="post" onSubmit={submit} aria-busy={pending}>

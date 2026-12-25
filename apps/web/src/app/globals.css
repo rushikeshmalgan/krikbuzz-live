@@ -79,7 +79,7 @@
   --focus-ring: 2px solid var(--accent);
   --focus-offset: 2px;
   --accessible-size: 1px;
-  --brand-size: 26px;
+  --brand-size: 28px;
   --flag-width: 21px;
   --flag-height: 14px;
   --live-dot: 6px;
@@ -89,6 +89,7 @@
   --radius-stumps: 8px;
   --position-width: 52px;
   --nav-icon: 22px;
+  --icon-stroke: 1.75;
   --theme-icon: 20px;
   --nav-indicator: 28px;
   --indicator-height: 2px;
@@ -137,7 +138,6 @@
   /* Scoreboard illustration: lines only. Set the opacity to zero to hide the stadium. */
   --stadium-opacity: light-dark(0.75, 0.6);
   --stadium-line: var(--muted);
-  --stadium-fade: linear-gradient(90deg, var(--paper) 30%, transparent 80%);
 
   background: var(--paper) var(--mown) fixed;
   color: var(--ink);
@@ -195,6 +195,15 @@ h2,
 legend {
   font-stretch: var(--stretch-heading);
   letter-spacing: var(--tracking-heading);
+}
+
+/* One line for every icon (icons.tsx). */
+.icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .sr-only {
@@ -278,23 +287,15 @@ header h1 svg {
   color: var(--muted);
 }
 
-/* The illustration sits under the score, faded out where the numbers are. */
+/* The illustration sits under the score; its own mask fades it out where the numbers are. */
 .stadium {
   position: absolute;
-  z-index: -2;
+  z-index: -1;
   right: 0;
   bottom: 0;
   height: 100%;
   width: auto;
   opacity: var(--stadium-opacity);
-}
-
-.scoreboard::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: var(--stadium-fade);
 }
 
 .team,
@@ -726,11 +727,6 @@ button:disabled {
   display: block;
   width: var(--theme-icon);
   height: var(--theme-icon);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 :root[data-theme='dark'] .to-dark,

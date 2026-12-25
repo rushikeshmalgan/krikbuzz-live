@@ -1,40 +1,69 @@
+import type { ReactNode } from 'react';
+
+// Every icon is drawn on a 24-unit grid with the same line: `.icon` in globals.css sets the
+// stroke width, the round caps and joins, and no fill.
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">
+      {children}
+    </svg>
+  );
+}
+
+// Three stumps and two bails.
 export function Brand() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 36 30" fill="currentColor">
-      <path d="M18 3H6L4 6h10zm-5 6H2l-2 3h12zm-2 6H5l-2 3h9zm2 6H8l-2 3h10z" />
-      <circle cx="23" cy="15" r="13" />
-      <g fill="none" stroke="var(--on-accent)" transform="rotate(34 23 15)">
-        <path d="M23 2v26" strokeWidth="1.7" />
-        <path d="M20.4 3v24m5.2-24v24" strokeDasharray="2 1.5" />
-      </g>
-    </svg>
+    <Icon>
+      <path d="M6.5 7.5v13m5.5-13v13m5.5-13v13M6.5 4.5h4.3m2.4 0h4.3" />
+    </Icon>
   );
 }
 
 export function TabIcon({ tab }: { tab: string }) {
   return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.85"
-    >
+    <Icon>
       {tab === 'Live' ? (
+        // A signal going out.
         <>
-          <circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none" />
-          <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" />
+          <circle cx="12" cy="12" r="1.75" />
+          <path d="M8.5 8.5a5 5 0 0 0 0 7m7-7a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8m12.8-12.8a9 9 0 0 1 0 12.8" />
         </>
       ) : tab === 'Predict' ? (
+        // A target with an arrow in the middle.
         <>
-          <path d="M20.9 10.5a9 9 0 1 1-7.4-7.4M16.8 10.7A5 5 0 1 1 13.3 7.2M12 12l5-5m0 0V4l3-2v2h2l-2 3z" />
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="4" />
+          <path d="m12 12 7.5-7.5m-4 0h4v4" />
         </>
       ) : (
-        <path d="M21.5 11.5a9.5 8.5 0 0 1-9.5 8.6c-1.5 0-2.9-.3-4.2-.9L3 21l1.2-4.8a8 8 0 0 1-1.7-4.7 9.5 8.5 0 0 1 19 0ZM8 10h8m-8 4h5" />
+        // A speech bubble with two lines of text.
+        <path d="M5 4.5h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2ZM8 9.5h8M8 13h5" />
       )}
-    </svg>
+    </Icon>
+  );
+}
+
+// The theme switch shows where it goes: a moon to go dark, a sun to go light.
+export function ThemeIcon({ to }: { to: 'dark' | 'light' }) {
+  return (
+    <Icon>
+      {to === 'dark' ? (
+        <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+      ) : (
+        <>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.5v2m0 15v2M2.5 12h2m15 0h2M5.3 5.3l1.4 1.4m10.6 10.6 1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+        </>
+      )}
+    </Icon>
+  );
+}
+
+export function CloseIcon() {
+  return (
+    <Icon>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </Icon>
   );
 }
 
