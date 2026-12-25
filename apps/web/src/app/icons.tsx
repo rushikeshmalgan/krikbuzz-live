@@ -3,7 +3,7 @@ export function Brand() {
     <svg aria-hidden="true" viewBox="0 0 36 30" fill="currentColor">
       <path d="M18 3H6L4 6h10zm-5 6H2l-2 3h12zm-2 6H5l-2 3h9zm2 6H8l-2 3h10z" />
       <circle cx="23" cy="15" r="13" />
-      <g fill="none" stroke="var(--ink)" transform="rotate(34 23 15)">
+      <g fill="none" stroke="var(--on-accent)" transform="rotate(34 23 15)">
         <path d="M23 2v26" strokeWidth="1.7" />
         <path d="M20.4 3v24m5.2-24v24" strokeDasharray="2 1.5" />
       </g>

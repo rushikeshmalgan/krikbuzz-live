@@ -19,10 +19,10 @@ export function Stadium() {
           <rect width="300" height="210" fill="url(#stadium-fade)" />
         </mask>
         <g id="stadium-tower">
-          <path d="M0 0v70M-5 70h10" stroke="var(--secondary)" strokeWidth="1.4" />
+          <path d="M0 0v70M-5 70h10" stroke="var(--stadium-line)" strokeWidth="1.4" />
           <path
             d="M-3 8 3 18-3 28 3 38-3 48 3 58"
-            stroke="var(--secondary)"
+            stroke="var(--stadium-line)"
             strokeWidth=".7"
             opacity=".7"
           />
@@ -32,8 +32,8 @@ export function Stadium() {
             width="26"
             height="12"
             rx="1.5"
-            fill="var(--surface)"
-            stroke="var(--secondary)"
+            fill="var(--paper)"
+            stroke="var(--stadium-line)"
             strokeWidth="1.2"
           />
           <path
@@ -48,16 +48,16 @@ export function Stadium() {
         <use href="#stadium-tower" transform="translate(178 52) scale(.72)" />
         <use href="#stadium-tower" transform="translate(262 26)" />
         {/* Stands: the roof line, then the seat rows. */}
-        <path d="M40 150Q190 150 300 96" stroke="var(--secondary)" strokeWidth="1.6" />
+        <path d="M40 150Q190 150 300 96" stroke="var(--stadium-line)" strokeWidth="1.6" />
         <path
           d="M60 160Q200 158 300 116M80 169Q210 166 300 134M100 177Q220 174 300 150"
-          stroke="var(--secondary)"
+          stroke="var(--stadium-line)"
           strokeWidth=".8"
           strokeDasharray="3 3"
           opacity=".55"
         />
         {/* Boundary rope, with the advertising boards in the accent colour. */}
-        <path d="M30 186Q190 184 300 166" stroke="var(--text)" strokeWidth="1.4" />
+        <path d="M30 186Q190 184 300 166" stroke="var(--ink)" strokeWidth="1.4" />
         <path
           d="M30 186Q190 184 300 166"
           stroke="var(--accent)"
@@ -71,17 +71,17 @@ export function Stadium() {
           cy="203"
           rx="120"
           ry="12"
-          stroke="var(--secondary)"
+          stroke="var(--stadium-line)"
           strokeWidth=".9"
           opacity=".5"
         />
-        <path d="M196 198h28v10h-28z" stroke="var(--secondary)" strokeWidth=".9" opacity=".6" />
+        <path d="M196 198h28v10h-28z" stroke="var(--stadium-line)" strokeWidth=".9" opacity=".6" />
       </g>
       <g transform="translate(272 186) rotate(-20)">
         <circle r="9" fill="var(--accent)" />
         <path
           d="M-2.5-8.6Q-5 0-2.5 8.6M2.5-8.6Q5 0 2.5 8.6"
-          stroke="var(--surface)"
+          stroke="var(--paper)"
           strokeWidth=".9"
           strokeDasharray="1.4 1.2"
         />
