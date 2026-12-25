@@ -25,8 +25,11 @@
   --banner-shadow: 0 4px 20px color-mix(in srgb, var(--shade) 16%, transparent);
 
   /* Type */
-  --body-font: var(--font-inter), sans-serif;
-  --number-font: var(--font-barlow), sans-serif;
+  /* Archivo for words and the score (wide and heavy), IBM Plex Mono for every other number. */
+  --body-font: var(--font-archivo), system-ui, sans-serif;
+  --number-font: var(--font-plex-mono), ui-monospace, monospace;
+  --stretch-score: 125%;
+  --stretch-heading: 112%;
   --size-label: 12px;
   --size-caption: 13px;
   --size-body: 14px;
@@ -175,6 +178,7 @@
   background: var(--canvas);
   color: var(--text);
   font: var(--size-body)/var(--leading-body) var(--body-font);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-theme='dark'] {
@@ -355,6 +359,8 @@ header h1 svg {
 }
 
 .figures strong {
+  font-family: var(--body-font);
+  font-stretch: var(--stretch-score);
   font-size: var(--size-score);
   font-weight: var(--weight-bold);
   letter-spacing: var(--tracking-score);
