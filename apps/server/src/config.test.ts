@@ -41,7 +41,8 @@ describe('loadConfig', () => {
       trustProxyHops: 1,
       logProxyChain: false,
       authRateLimitMax: 120,
-      simulator: { enabled: true, intervalMs: 2500, preMatchMs: 20_000, inningsBreakMs: 10_000 },
+      // No breaks by default (25 Dec): the brief asks for a ball at least every 3 s.
+      simulator: { enabled: true, intervalMs: 2500, preMatchMs: 0, inningsBreakMs: 0 },
       llm: null,
       llmMaxPerMinute: 8,
       llmDailyBudget: 100,

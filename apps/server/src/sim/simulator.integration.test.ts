@@ -2,10 +2,12 @@
 // Without TEST_DATABASE_URL these tests are reported as skipped.
 import pg, { type Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
 import { createPool } from '../db/pool.js';
 import { applySimulateAction } from '../matches/queries.js';
 import { NO_BREAKS } from './breaks.js';
+import { TEST_ENV } from '../testing/env.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
 import { initialState, parseState, type Outcome } from './engine.js';
 import {
@@ -691,6 +693,33 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       // Ball 6 ends innings 1: ball 7 comes 400 ms after it, every other ball about 20 ms on.
       expect(gaps[5]).toBeGreaterThanOrEqual(400);
       expect(gaps.filter((_, i) => i !== 5).every((gap) => gap < 400)).toBe(true);
+    });
+
+    it('with the default config (no breaks since 25 Dec), the loop keeps its interval across the innings change and into the next match', async () => {
+      const { preMatchMs, inningsBreakMs } = loadConfig(TEST_ENV).simulator;
+      const sim = simulator({
+        matchId: 'tiny',
+        intervalMs: 20,
+        breaks: { preMatchMs, inningsBreakMs },
+      });
+      const bowled: BallEvent[] = [];
+      sim.onBall((event) => bowled.push(event));
+      sim.start();
+
+      // Ball 6 ends innings 1 and ball 12 the match, so ball 13 is the next match's first.
+      await vi.waitFor(() => expect(bowled.length).toBeGreaterThanOrEqual(13), { timeout: 4000 });
+      await sim.stop();
+      const gaps = bowled
+        .slice(1, 13)
+        .map(
+          (event, i) => Date.parse(event.ball.createdAt) - Date.parse(bowled[i]!.ball.createdAt),
+        );
+
+      expect(bowled[5]).toMatchObject({ inningsComplete: true, breakAfter: null });
+      expect(bowled[11]).toMatchObject({ matchComplete: true, breakAfter: null });
+      expect(bowled[12]?.ball).toMatchObject({ cycle: 2, innings: 1 });
+      // A break would be seconds without a ball; here each comes about 20 ms after the last.
+      expect(Math.max(...gaps)).toBeLessThan(400);
     });
   });
 

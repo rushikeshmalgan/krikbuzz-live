@@ -16,8 +16,8 @@ Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDD
 
 **Match status values:** `"live" | "stopped" | "upcoming" | "innings_break"` in the matches list, the simulate response and the `match_status` message. The database keeps only `live` or `stopped` (the admin's switch); a live match in a break shows the break instead (24 Dec, "Breaks" below).
 
-**Breaks (24 Dec, ours):** after a cycle's result, the new cycle's first ball comes `PRE_MATCH_MS` later (default 20 000); after innings 1, innings 2's first ball comes `INNINGS_BREAK_MS` later (default 10 000). Meanwhile the status is `"upcoming"` or `"innings_break"`, with `resumesAt`, and predictions for the coming overs are open (the next innings' over 1 included). The ball interval in play is unchanged. A seed or `/simulate reset` starts at once, with no break.
-- **RISK:** the brief asks for "at least one ball every 3 seconds". A break is 10 to 20 s without a ball, about 30 s in every 3-minute cycle. Both variables set to `0` turn the breaks off.
+**Breaks (24 Dec, ours):** after a cycle's result, the new cycle's first ball comes `PRE_MATCH_MS` later; after innings 1, innings 2's first ball comes `INNINGS_BREAK_MS` later. Both default to 0 since 25 Dec (20 000 and 10 000 before), so by default there is no break and a ball comes every interval. Meanwhile the status is `"upcoming"` or `"innings_break"`, with `resumesAt`, and predictions for the coming overs are open (the next innings' over 1 included). The ball interval in play is unchanged. A seed or `/simulate reset` starts at once, with no break.
+- **RISK, settled 25 Dec:** the brief asks for "at least one ball every 3 seconds". A break of 10 to 20 s without a ball broke that, so both variables now default to `0`. A deployment that sets them brings the breaks back.
 
 ---
 

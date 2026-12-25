@@ -92,9 +92,11 @@ const envSchema = z
     // At least one ball every 3 s (brief); as low as 10 ms so tests can run fast loops.
     SIM_INTERVAL_MS: z.coerce.number().int().min(10).max(3000).default(2500),
     SIM_ENABLED: z.stringbool().default(true),
-    // Breaks without balls (24 Dec). 0 = none; at most 10 minutes.
-    PRE_MATCH_MS: breakMs.default(20_000),
-    INNINGS_BREAK_MS: breakMs.default(10_000),
+    // Breaks without balls (24 Dec). 0 = none; at most 10 minutes. None by default since
+    // 25 Dec (20 s and 10 s before): the brief asks for a ball at least every 3 s, with no
+    // exception for breaks. A deployment can still set them.
+    PRE_MATCH_MS: breakMs.default(0),
+    INNINGS_BREAK_MS: breakMs.default(0),
     LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),

@@ -86,7 +86,7 @@ describe('analyse', () => {
     expect(formatReport(report)).toContain('Longest gap between balls: 20.0 s (seq 11 to 12)');
   });
 
-  it('waits longer for the first ball than the longest break (PRE_MATCH_MS, 20 s by default)', () => {
+  it('waits longer for the first ball than a 20 s break (PRE_MATCH_MS, the default until 25 Dec)', () => {
     expect(DEFAULT_JOIN_TIMEOUT_MS).toBeGreaterThan(20_000 + 3_000);
   });
 

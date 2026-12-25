@@ -20,7 +20,12 @@ const testUrl = process.env.TEST_DATABASE_URL;
 describe.skipIf(testUrl === undefined || testUrl === '')(
   'matches routes (TEST_DATABASE_URL)',
   () => {
-    const config = { ...loadConfig(TEST_ENV), databaseUrl: testUrl ?? '', port: 0 };
+    // With breaks set (the defaults until 25 Dec), so the tests below can see them.
+    const config = {
+      ...loadConfig({ ...TEST_ENV, PRE_MATCH_MS: '20000', INNINGS_BREAK_MS: '10000' }),
+      databaseUrl: testUrl ?? '',
+      port: 0,
+    };
     const admin = signAccessToken(
       { id: '00000000-0000-4000-8000-000000000001', role: 'admin' },
       TEST_ENV.JWT_SECRET,
@@ -109,7 +114,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         });
       });
 
-      // The server runs with the default breaks: PRE_MATCH_MS 20 s, INNINGS_BREAK_MS 10 s.
+      // The server runs with the breaks set above: PRE_MATCH_MS 20 s, INNINGS_BREAK_MS 10 s.
       async function lastBallAt(): Promise<number> {
         const { rows } = await pool.query<{ created_at: Date }>(
           "SELECT created_at FROM balls WHERE match_id = 'demo' ORDER BY seq DESC LIMIT 1",

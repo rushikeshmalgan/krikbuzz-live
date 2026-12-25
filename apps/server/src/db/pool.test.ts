@@ -46,10 +46,15 @@ describe('createPool', () => {
     expect(() => createPool(`${SUPABASE_URL}?sslmode=require`)).toThrow(/sslmode/);
   });
 
-  // pg closes a connection after 10 s unused by default. The pre-match break is 20 s, so the
+  // pg closes a connection after 10 s unused by default. With a 20 s pre-match break, the
   // ball after it waited for a new connection to Supabase (853 ms against 122 ms: pool.ts).
-  it('keeps idle connections open through the default breaks', async () => {
-    const { simulator } = loadConfig(TEST_ENV);
+  // There are no breaks by default since 25 Dec, but a deployment can still set these.
+  it('keeps idle connections open through breaks of 20 s and 10 s', async () => {
+    const { simulator } = loadConfig({
+      ...TEST_ENV,
+      PRE_MATCH_MS: '20000',
+      INNINGS_BREAK_MS: '10000',
+    });
     const pool = createPool('postgres://u:p@localhost:5432/krikbuzz_test');
     try {
       expect(pool.options.idleTimeoutMillis).toBeGreaterThan(

@@ -15,9 +15,10 @@ const DEFAULT_DURATION_S = 30;
 const MAX_DURATION_S = 3600;
 // Each client pings this often (one ping at a time) for the clock estimate.
 const PING_EVERY_MS = 2000;
-// The longest wait for every client's first ball. Longer than the longest break between balls
-// (PRE_MATCH_MS, 20 s by default) plus a ball interval, so a test that starts in a break still
-// waits for its first ball instead of measuring clients that haven't joined the room yet.
+// The longest wait for every client's first ball. Longer than a 20 s break between balls
+// (PRE_MATCH_MS: the default until 25 Dec, now none; a deployment can still set it) plus a
+// ball interval, so a test that starts in a break still waits for its first ball instead of
+// measuring clients that haven't joined the room yet.
 export const DEFAULT_JOIN_TIMEOUT_MS = 30_000;
 
 export interface LoadOptions {
