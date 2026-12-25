@@ -46,6 +46,7 @@
   --leading-body: 1.5;
   --leading-tight: 1;
   --leading-commentary: 1.55;
+  --leading-score: 0.9;
   --tracking-wordmark: -0.02em;
   --tracking-score: -0.035em;
   --tracking-heading: -0.01em;
@@ -111,6 +112,10 @@
   /* Motion. Every animation below is off under prefers-reduced-motion. */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --reveal-duration: 450ms;
+  --roll-duration: 420ms;
+  --moment-duration: 900ms;
+  --flash-opacity: 0.28;
+  --flash-opacity-six: 0.42;
 
   /* Flags */
   --flag-white: #fff;
@@ -280,18 +285,16 @@ header h1 svg {
 }
 
 .team,
-.rates,
-.rates span,
 .figures {
   display: flex;
   align-items: baseline;
 }
 
+/* The batting side in small caps, the opponent quieter beside it. */
 .team {
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--size-lg);
-  font-weight: var(--weight-bold);
+  font-size: var(--size-sm);
 }
 
 .team svg {
@@ -301,23 +304,60 @@ header h1 svg {
   box-shadow: 0 0 0 var(--rule-width) var(--rule);
 }
 
-.scoreboard .team span {
+.side {
+  font-weight: var(--weight-bold);
+  font-stretch: var(--stretch-heading);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.opponent {
   color: var(--muted);
-  font-size: var(--size-sm);
-  font-weight: var(--weight-medium);
 }
 
 .figures {
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 
-.figures strong {
+/* The one loud thing on the page. Digits roll in and out through the top edge and the
+   baseline, so the score clips there and nowhere else. */
+.score {
+  position: relative;
+  isolation: isolate;
+  display: inline-block;
   font-family: var(--body-font);
   font-stretch: var(--stretch-score);
   font-size: var(--size-score);
   font-weight: var(--weight-score);
   letter-spacing: var(--tracking-score);
-  line-height: 0.9;
+  line-height: var(--leading-score);
+  white-space: nowrap;
+  transform-origin: 0 100%;
+  clip-path: inset(0 -0.25em 0.1em);
+}
+
+.digit {
+  position: relative;
+  display: inline-block;
+}
+
+/* The digit a roll replaces, parked out of sight above its successor. */
+.was {
+  position: absolute;
+  inset: 0;
+  transform: translateY(-100%);
+}
+
+/* The highlight a boundary sweeps under the digits (see Motion). */
+.score::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 46% -0.06em 0.12em;
+  background: var(--accent);
+  opacity: 0;
 }
 
 .overs,
@@ -331,6 +371,7 @@ header h1 svg {
 .overs {
   font-family: var(--number-font);
   font-size: var(--size-sm);
+  white-space: nowrap;
 }
 
 .overs b {
@@ -338,25 +379,26 @@ header h1 svg {
   font-size: var(--size-lg);
 }
 
-.chase {
-  color: var(--accent);
-  font-size: var(--size-md);
-  font-weight: var(--weight-semibold);
-  margin-top: var(--space-2);
-}
-
+/* One quiet line: run rate, and the chase when there is one. */
 .rates {
   margin-top: var(--space-3);
   font-size: var(--size-sm);
 }
 
-.rates span {
-  gap: var(--space-1);
+.rates > span {
+  white-space: nowrap;
 }
 
-.rates span + span::before {
+.rates > span + span::before {
   content: '·';
+  content: '·' / '';
   margin-inline: var(--space-2);
+}
+
+.rates b,
+.chase b {
+  color: var(--ink);
+  font-weight: var(--weight-regular);
 }
 
 .scorebar {
@@ -370,16 +412,12 @@ header h1 svg {
   border-bottom: var(--hairline);
 }
 
-.scorebar .team,
-.scorebar .chase {
-  font-size: var(--size-sm);
-}
-
 .scorebar .figures {
-  gap: var(--space-2);
+  margin: 0;
+  column-gap: var(--space-2);
 }
 
-.scorebar strong {
+.scorebar .score {
   font-size: var(--size-compact-score);
   letter-spacing: var(--tracking-wordmark);
 }
@@ -388,8 +426,11 @@ header h1 svg {
   font-size: var(--size-md);
 }
 
-.scorebar .chase {
-  margin: 0 0 0 auto;
+.chase {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--size-sm);
+  white-space: nowrap;
 }
 
 /* The over stays in delivery order, including any extra balls. */
@@ -1158,6 +1199,62 @@ body:has(.chat-view) {
 
     to {
       clip-path: circle(var(--reveal-r) at var(--reveal-x) var(--reveal-y));
+    }
+  }
+}
+
+/* Score: changed digits roll up; a wicket pulses the score red; a boundary sweeps an accent
+   highlight under it. Figures in page.tsx sets these only for balls that arrive on screen. */
+@media (prefers-reduced-motion: no-preference) {
+  .digit.roll {
+    animation: roll-in var(--roll-duration) var(--ease-out);
+  }
+
+  .score[data-moment='WICKET'] {
+    animation: wicket-pulse var(--moment-duration) var(--ease-out);
+  }
+
+  .score:is([data-moment='FOUR'], [data-moment='SIX'])::after {
+    animation: boundary-flash var(--moment-duration) var(--ease-out);
+  }
+
+  .score[data-moment='SIX']::after {
+    --flash-opacity: var(--flash-opacity-six);
+  }
+
+  @keyframes roll-in {
+    from {
+      transform: translateY(100%);
+    }
+  }
+
+  @keyframes wicket-pulse {
+    0%,
+    30% {
+      color: var(--wicket);
+      transform: scale(1.04);
+    }
+
+    60% {
+      color: var(--wicket);
+      transform: none;
+    }
+  }
+
+  @keyframes boundary-flash {
+    0% {
+      opacity: var(--flash-opacity);
+      clip-path: inset(0 100% 0 0);
+    }
+
+    35% {
+      opacity: var(--flash-opacity);
+      clip-path: inset(0);
+    }
+
+    100% {
+      opacity: 0;
+      clip-path: inset(0);
     }
   }
 }

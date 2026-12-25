@@ -10,10 +10,12 @@ import { Brand, TabIcon, TeamFlag } from './icons';
 import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from './match';
 import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
+import { rollDigits } from './score-roll';
 import { Stadium } from './stadium';
 import { browserThemeEnv, switchTheme } from './theme-transition';
 
 const tabs = ['Live', 'Predict', 'Chat'] as const;
+type Moment = ReturnType<typeof highlight>;
 type Tab = (typeof tabs)[number];
 
 // The time, once a second while `active` (a break's countdown); null until the first tick.
@@ -76,43 +78,96 @@ function Score({ match, balls, compact }: { match: Match; balls: Ball[]; compact
       <div className="team">
         <TeamFlag name={team} />
         {compact ? (
-          <span aria-label={team}>{team.slice(0, 3).toUpperCase()}</span>
+          <span className="side">
+            <Short text={team.slice(0, 3)} full={team} />
+          </span>
         ) : (
           <>
-            {team} <span>vs {opponent}</span>
+            <span className="side">{team}</span> <span className="opponent">v {opponent}</span>
           </>
         )}
       </div>
       <div className="figures" aria-live="polite" aria-atomic="true">
         <span className="sr-only">{team} </span>
-        <strong>
-          {runs}/{wickets}
-        </strong>
+        <Figures seq={last.seq} runs={runs} wickets={wickets} moment={highlight(last)} />
         <span className="overs">
           <b>{overs}</b> ov
         </span>
       </div>
-      {target && (
-        <p className="chase">
-          {!compact && 'Need '}
-          <b>{target.needed}</b> off <b>{target.remaining}</b>
-          {!compact && (target.remaining === 1 ? ' ball' : ' balls')}
-        </p>
-      )}
-      {!compact && (
-        <div className="rates">
+      {!compact ? (
+        <p className="rates">
           <span>
-            Run rate <b>{runRate?.toFixed(2) ?? '–'}</b>
+            <Short text="RR" full="Run rate" /> <b>{runRate?.toFixed(2) ?? '–'}</b>
           </span>
           {target && (
-            <span>
-              Required rate <b>{target.requiredRate.toFixed(2)}</b>
-            </span>
+            <>
+              <span>
+                Need <b>{target.needed}</b> off <b>{target.remaining}</b>
+              </span>
+              <span>
+                <Short text="RRR" full="Required rate" /> <b>{target.requiredRate.toFixed(2)}</b>
+              </span>
+            </>
           )}
-        </div>
+        </p>
+      ) : (
+        target && (
+          <p className="chase">
+            <b>{target.needed}</b> off <b>{target.remaining}</b>
+          </p>
+        )
       )}
     </section>
   );
+}
+
+// Seen on screen, heard in full.
+function Short({ text, full }: { text: string; full: string }) {
+  return (
+    <>
+      <span aria-hidden="true">{text}</span>
+      <span className="sr-only">{full}</span>
+    </>
+  );
+}
+
+// The latest ball's score. A new ball rolls the digits that changed and marks a wicket or a
+// boundary, but only for balls that arrive while the score is on screen: opening the tab or
+// loading the page shows the score still. The key remounts the score for every ball, which
+// restarts the CSS animations even when two wickets fall in a row.
+function Figures(props: { seq: number; runs: number; wickets: number; moment: Moment }) {
+  const { seq, runs, wickets, moment } = props;
+  const [seen, setSeen] = useState<{
+    seq: number;
+    runs: number;
+    wickets: number;
+    before: { runs: number; wickets: number } | null;
+  }>({ seq, runs, wickets, before: null });
+  // React's pattern for "information from previous renders": set state while rendering.
+  if (seen.seq !== seq) {
+    setSeen({ seq, runs, wickets, before: { runs: seen.runs, wickets: seen.wickets } });
+  }
+  const { before } = seen;
+
+  return (
+    <strong className="score" key={seq} data-moment={(before && moment) || undefined}>
+      <Digits before={before && String(before.runs)} value={String(runs)} />/
+      <Digits before={before && String(before.wickets)} value={String(wickets)} />
+    </strong>
+  );
+}
+
+function Digits({ before, value }: { before: string | null; value: string }) {
+  return rollDigits(before, value).map(({ char, from }, index) => (
+    <span key={index} className={from === null ? 'digit' : 'digit roll'}>
+      {from !== null && (
+        <span className="was" aria-hidden="true">
+          {from}
+        </span>
+      )}
+      {char}
+    </span>
+  ));
 }
 
 function Over({ balls }: { balls: Ball[] }) {
