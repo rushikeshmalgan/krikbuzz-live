@@ -78,6 +78,20 @@ describe('groqProvider (OpenAI-compatible chat API)', () => {
     });
   });
 
+  it('asks for a JSON object when the request says so (JSON mode)', async () => {
+    const { fetch, sent } = fakeFetch(reply);
+
+    await groqProvider({ apiKey: KEY, model: 'm' }, fetch).complete(
+      { ...request, json: true },
+      signal(),
+    );
+
+    expect(sent[0]?.body).toMatchObject({
+      max_tokens: 120,
+      response_format: { type: 'json_object' },
+    });
+  });
+
   it('sends the key in the Authorization header, never in the URL', async () => {
     const { fetch, sent } = fakeFetch(reply);
 
@@ -128,7 +142,7 @@ describe('geminiProvider (generateContent)', () => {
     candidates: [{ content: { parts: [{ text: 'India are ' }, { text: '45/3.' }] } }],
   };
 
-  it('posts the system instruction, the question and the temperature, and joins the parts', async () => {
+  it('posts the system instruction, the question, the temperature and the length cap, and joins the parts', async () => {
     const { fetch, sent } = fakeFetch(reply);
 
     const text = await geminiProvider({ apiKey: KEY, model: 'gemini-test' }, fetch).complete(
@@ -141,7 +155,37 @@ describe('geminiProvider (generateContent)', () => {
     expect(sent[0]?.body).toEqual({
       systemInstruction: { parts: [{ text: 'the rules' }] },
       contents: [{ role: 'user', parts: [{ text: 'the question' }] }],
-      generationConfig: { temperature: 0.2 },
+      generationConfig: { temperature: 0.2, maxOutputTokens: 120 },
+    });
+  });
+
+  // Thinking tokens count against maxOutputTokens: off where the model allows it, as low as it
+  // goes elsewhere, with those tokens added to the cap; none for models without thinking.
+  it.each([
+    ['gemini-2.5-flash', { maxOutputTokens: 120, thinkingConfig: { thinkingBudget: 0 } }],
+    ['gemini-2.5-flash-lite', { maxOutputTokens: 120, thinkingConfig: { thinkingBudget: 0 } }],
+    ['gemini-2.5-pro', { maxOutputTokens: 248, thinkingConfig: { thinkingBudget: 128 } }],
+    ['gemini-3-flash-preview', { maxOutputTokens: 1144, thinkingConfig: { thinkingLevel: 'LOW' } }],
+    ['gemini-2.0-flash', { maxOutputTokens: 120 }],
+    ['gemini-1.5-flash', { maxOutputTokens: 120 }],
+  ])('%s: thinking set to %j', async (model, expected) => {
+    const { fetch, sent } = fakeFetch(reply);
+
+    await geminiProvider({ apiKey: KEY, model }, fetch).complete(request, signal());
+
+    expect(sent[0]?.body.generationConfig).toEqual({ temperature: 0.2, ...expected });
+  });
+
+  it('asks for JSON when the request says so', async () => {
+    const { fetch, sent } = fakeFetch(reply);
+
+    await geminiProvider({ apiKey: KEY, model: 'gemini-2.5-flash' }, fetch).complete(
+      { ...request, json: true },
+      signal(),
+    );
+
+    expect(sent[0]?.body.generationConfig).toMatchObject({
+      responseMimeType: 'application/json',
     });
   });
 

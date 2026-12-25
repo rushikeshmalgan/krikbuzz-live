@@ -102,9 +102,9 @@ export function startServer(config: Config, options: ServerOptions = {}): Promis
       })
     : null;
 
-  // AI commentary (T-014): while fans are watching, an AI line replaces a ball's template line
-  // later, within the shared limit: every ball if it allows, else big moments only. Its
-  // listener returns at once.
+  // AI commentary (T-014): while fans are watching, AI lines replace the balls' template lines
+  // later, a batch of balls a call, within the shared limit: every ball if it allows, else big
+  // moments first. Its listener returns at once.
   const commentator = createCommentator({
     pool,
     hub,

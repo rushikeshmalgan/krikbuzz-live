@@ -11,10 +11,12 @@ export interface LlmRequest {
   // What to answer: the fan's question, or the ball to describe.
   user: string;
   temperature: number;
-  // A cap on the reply's length (Groq). Gemini gets none: its "thinking" models count their
-  // thinking against the cap and can run out before writing the answer. Our callers cut
-  // long replies themselves.
+  // A cap on the reply's length, in tokens. Gemini's "thinking" counts against the cap, so
+  // geminiThinking turns thinking off or down and adds what it may use (below).
   maxTokens: number;
+  // Ask for a JSON object (commentary's batches): Groq's JSON mode, Gemini's JSON MIME type.
+  // The caller still parses and checks the reply.
+  json?: boolean;
 }
 
 export interface LlmProvider {
@@ -80,7 +82,7 @@ export function groqProvider(
   fetchImpl: Fetch = fetch,
 ): LlmProvider {
   return {
-    async complete({ system, user, temperature, maxTokens }, signal) {
+    async complete({ system, user, temperature, maxTokens, json = false }, signal) {
       const reply = await postJson(
         fetchImpl,
         GROQ_URL,
@@ -93,6 +95,7 @@ export function groqProvider(
           ],
           temperature,
           max_tokens: maxTokens,
+          ...(json ? { response_format: { type: 'json_object' } } : {}),
         },
         signal,
       );
@@ -111,12 +114,38 @@ const geminiReply = z.object({
     .min(1),
 });
 
+export interface GeminiThinking {
+  // generationConfig.thinkingConfig; null for models that don't think (sending one is an error).
+  config: { thinkingBudget: number } | { thinkingLevel: 'LOW' } | null;
+  // Tokens added to maxOutputTokens for the thinking, which counts against it.
+  extraTokens: number;
+}
+
+// The least thinking each Gemini family allows (Google's docs, 25 Dec 2026): 2.5 Flash and
+// Flash-Lite turn it off with a budget of 0; 2.5 Pro's lowest budget is 128; Gemini 3 and later
+// take a level, and LOW is the lowest every model of theirs supports. 1024 tokens of room for
+// LOW is a margin, not a measurement. Older models (1.5, 2.0) don't think.
+export function geminiThinking(model: string): GeminiThinking {
+  if (/^gemini-2\.5-flash/.test(model)) {
+    return { config: { thinkingBudget: 0 }, extraTokens: 0 };
+  }
+  if (/^gemini-2\.5-pro/.test(model)) {
+    return { config: { thinkingBudget: 128 }, extraTokens: 128 };
+  }
+  const major = Number(/^gemini-(\d+)/.exec(model)?.[1] ?? 0);
+  if (major >= 3) {
+    return { config: { thinkingLevel: 'LOW' }, extraTokens: 1024 };
+  }
+  return { config: null, extraTokens: 0 };
+}
+
 export function geminiProvider(
   { apiKey, model }: { apiKey: string; model: string },
   fetchImpl: Fetch = fetch,
 ): LlmProvider {
+  const thinking = geminiThinking(model);
   return {
-    async complete({ system, user, temperature }, signal) {
+    async complete({ system, user, temperature, maxTokens, json = false }, signal) {
       const reply = await postJson(
         fetchImpl,
         `${GEMINI_URL}/${encodeURIComponent(model)}:generateContent`,
@@ -124,7 +153,12 @@ export function geminiProvider(
         {
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { temperature },
+          generationConfig: {
+            temperature,
+            maxOutputTokens: maxTokens + thinking.extraTokens,
+            ...(thinking.config === null ? {} : { thinkingConfig: thinking.config }),
+            ...(json ? { responseMimeType: 'application/json' } : {}),
+          },
         },
         signal,
       );

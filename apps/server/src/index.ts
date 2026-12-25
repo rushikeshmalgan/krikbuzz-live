@@ -1,6 +1,6 @@
 // Entry point of the server: it loads the config, starts the server and handles
 // shutdown. Everything it imports can be loaded without starting anything.
-import { coversEveryBall } from './ai/commentary.js';
+import { batchSizeFor, coversEveryBall } from './ai/commentary.js';
 import { commentaryShareOf } from './ai/limiter.js';
 import { readConfigOrExit } from './cli.js';
 import { findWebDir } from './http/web-app.js';
@@ -18,12 +18,13 @@ console.log(
     : `Web app: served at / from ${webDir}`,
 );
 const commentaryPerMinute = commentaryShareOf(config.llmMaxPerMinute);
+const ballsPerCall = batchSizeFor(commentaryPerMinute, config.simulator.intervalMs);
 const commentaryBalls = coversEveryBall(commentaryPerMinute, config.simulator.intervalMs)
   ? 'every ball'
-  : 'big moments only';
+  : 'big moments first';
 console.log(
   config.llm
-    ? `LLM: ${config.llm.provider} / ${config.llm.model} (at most ${config.llmMaxPerMinute} calls a minute and ${config.llmDailyBudget} a day for commentary, Ask and the chat check; AI commentary up to ${commentaryPerMinute} a minute, ${commentaryBalls})`
+    ? `LLM: ${config.llm.provider} / ${config.llm.model} (at most ${config.llmMaxPerMinute} calls a minute and ${config.llmDailyBudget} a day for commentary, Ask and the chat check; AI commentary up to ${commentaryPerMinute} calls a minute of ${ballsPerCall} balls each, ${commentaryBalls})`
     : 'LLM: not configured, using template fallbacks',
 );
 

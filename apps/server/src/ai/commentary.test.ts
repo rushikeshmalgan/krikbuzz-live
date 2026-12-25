@@ -1,10 +1,10 @@
-// The two rules that decide which balls AI commentary asks about when its share of the LLM
-// limit can't cover them all (commentary.ts). The calls themselves are tested on the database
-// in commentary.integration.test.ts.
+// The rules that decide how many balls one AI commentary call covers, and which balls keep
+// their place in the queue when the LLM limit can't cover them all (commentary.ts). The calls
+// themselves are tested on the database in commentary.integration.test.ts.
 import { describe, expect, it } from 'vitest';
 import type { Ball } from '../matches/views.js';
 import type { BallEvent } from '../sim/simulator.js';
-import { coversEveryBall, isBigMoment } from './commentary.js';
+import { ballFacts, batchSizeFor, coversEveryBall, fitsBall, isBigMoment } from './commentary.js';
 
 // A legal dot ball, mid-over, with every field a stored ball has.
 const DOT: Ball = {
@@ -70,12 +70,77 @@ describe('isBigMoment', () => {
   });
 });
 
+describe('batchSizeFor', () => {
+  it.each([
+    [8, 2500, 3], // 12 a minute in all: 8 for commentary, 24 balls, so 3 a call
+    [5, 2500, 5], // the defaults (8 a minute): 5 for commentary, 4.8 needed, so 5
+    [70, 2500, 3], // plenty of calls: still at least 3 balls a call
+    [2, 2500, 5], // too few for every ball: at most 5 a call
+    [0, 2500, 5], // none: it never asks anyway
+    [7, 3000, 3], // a ball every 3 s is 20 a minute: 20 / 7, so 3
+  ])('%i calls a minute, a ball every %i ms: %i balls a call', (calls, intervalMs, balls) => {
+    expect(batchSizeFor(calls, intervalMs)).toBe(balls);
+  });
+});
+
+// The lines the batch checks let through or turn away, ball by ball. The integration tests
+// cover a batch with one bad line; these cover the words a line may use.
+describe('fitsBall: a line is checked against the facts of its own ball', () => {
+  const TEAMS: [string, string] = ['India', 'Australia'];
+  // Australia win on a single, 9 down: the template names the result.
+  const winningSingle = event(
+    {
+      innings: 2,
+      over: 5,
+      ballInOver: 4,
+      runs: 1,
+      batter: 'D. Fairweather',
+      bowler: 'T. Pillai',
+      score: { runs: 151, wickets: 9, overs: '4.4', runRate: 32.36 },
+      commentary: 'T. Pillai to D. Fairweather, 1 run. Australia win by 1 wicket.',
+    },
+    { inningsComplete: true, matchComplete: true },
+  );
+
+  function fits(line: string, ball: BallEvent): boolean {
+    return fitsBall(line, ball, ballFacts(ball, TEAMS), TEAMS);
+  }
+
+  it.each([
+    ['its own facts', 'D. Fairweather nudges a single and Australia are home!', winningSingle],
+    [
+      'a wicket word its facts use (the result, "by 1 wicket")',
+      'Australia win by 1 wicket! What a finish.',
+      winningSingle,
+    ],
+    ['a four for a four', 'FOUR! Cracking drive.', event({ runs: 4 })],
+    ['a six for a six', 'That is a maximum!', event({ runs: 6 })],
+    ['a wicket for a wicket', 'Caught! He has to go.', event({ wicket: true })],
+  ])('lets through %s', (_name, line, ball) => {
+    expect(fits(line, ball)).toBe(true);
+  });
+
+  it.each([
+    ['an empty line', '', event({})],
+    ['a wicket a dot did not have', 'Caught at slip!', event({})],
+    ['wickets a dot did not have', 'Two wickets down now.', event({})],
+    ['a four a single did not have', 'Four more to the total.', event({ runs: 1 })],
+    ['a six a dot did not have', 'Six of the best!', event({})],
+    ['a number its facts do not have', 'India move to 25.', event({})],
+    ['a player its facts do not name', 'A. Sathe watches from the other end.', event({})],
+    ['a predicted winner', 'India will win this.', event({})],
+  ])('turns away %s', (_name, line, ball) => {
+    expect(fits(line, ball)).toBe(false);
+  });
+});
+
 describe('coversEveryBall', () => {
   it.each([
-    [24, 2500, true], // exactly one call per ball
-    [23, 2500, false],
-    [5, 2500, false], // the defaults: 70% of 8 a minute, a ball every 2.5 s
-    [20, 3000, true], // a ball every 3 s is 20 a minute
+    [8, 2500, true], // 8 calls of 3 balls: 24
+    [5, 2500, true], // the defaults: 5 calls of 5 balls, 25 for 24
+    [4, 2500, false], // 4 calls of 5 balls: 20 of 24
+    [0, 2500, false],
+    [7, 3000, true], // 7 calls of 3 balls: 21 for 20
   ])('%i calls a minute, a ball every %i ms: %s', (calls, intervalMs, covers) => {
     expect(coversEveryBall(calls, intervalMs)).toBe(covers);
   });
