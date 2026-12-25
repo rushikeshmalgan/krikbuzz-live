@@ -118,6 +118,7 @@
   --flash-opacity: 0.28;
   --flash-opacity-six: 0.42;
   --pop-duration: 340ms;
+  --live-pulse: 1.6s;
 
   /* Flags */
   --flag-white: #fff;
@@ -229,29 +230,33 @@ header h1 svg {
   color: var(--accent);
 }
 
-.pill {
+/* Live, in small caps beside a 6 px dot that pulses while play runs. */
+.live-mark {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--wash);
-  color: var(--accent);
-  font-size: var(--size-sm);
-  font-weight: var(--weight-semibold);
+  margin-right: var(--space-2);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-bold);
+  font-stretch: var(--stretch-heading);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
 }
 
-.pill::before {
+.live-mark::before {
   content: '';
   width: var(--live-dot);
   height: var(--live-dot);
-  background: currentColor;
   border-radius: var(--radius-round);
+  background: var(--accent);
 }
 
-.paused {
+.live-mark[data-paused='true'] {
   color: var(--muted);
-  background: var(--tint);
+}
+
+.live-mark[data-paused='true']::before {
+  background: currentColor;
 }
 
 /* Match score: straight on the paper, no card. */
@@ -1298,6 +1303,24 @@ body:has(.chat-view) {
     60% {
       transform: scale(1.12);
       opacity: 1;
+    }
+  }
+}
+
+/* The live dot: a ring breathes out from it, about once a second and a half. */
+@media (prefers-reduced-motion: no-preference) {
+  .live-mark:not([data-paused='true'])::before {
+    animation: live-pulse var(--live-pulse) var(--ease-out) infinite;
+  }
+
+  @keyframes live-pulse {
+    from {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+    }
+
+    70%,
+    to {
+      box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
     }
   }
 }

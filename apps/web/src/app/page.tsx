@@ -317,8 +317,9 @@ export default function HomePage() {
             Krikbuzz
           </h1>
           <div className="live-actions">
+            {/* Hidden while the feed is down: the Reconnecting banner says why. */}
             {match && !error && banner !== reconnecting && (
-              <span className={stopped ? 'pill paused' : 'pill'}>
+              <span className="live-mark" data-paused={stopped}>
                 {stopped ? 'Paused' : 'Live'}
               </span>
             )}
