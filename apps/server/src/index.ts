@@ -3,12 +3,20 @@
 import { coversEveryBall } from './ai/commentary.js';
 import { commentaryShareOf } from './ai/limiter.js';
 import { readConfigOrExit } from './cli.js';
+import { findWebDir } from './http/web-app.js';
 import { startServer } from './server.js';
 
 const config = readConfigOrExit();
-const server = await startServer(config);
+// The web app's static export, when `npm run build` made one: then this one link serves the app too.
+const webDir = findWebDir();
+const server = await startServer(config, { webDir });
 
 console.log(`Server listening on port ${server.port}, all IPv4 interfaces (WebSocket at /ws)`);
+console.log(
+  webDir === null
+    ? 'Web app: not built, so this server serves the API only'
+    : `Web app: served at / from ${webDir}`,
+);
 const commentaryPerMinute = commentaryShareOf(config.llmMaxPerMinute);
 const commentaryBalls = coversEveryBall(commentaryPerMinute, config.simulator.intervalMs)
   ? 'every ball'

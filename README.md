@@ -6,9 +6,9 @@ Built for the AccioJob India AI Open, Round 2.
 
 ## Live
 
-- Web app: https://krikbuzz-live-nine.vercel.app
-- API: https://krikbuzz-live-589s.onrender.com (health: `GET /api/health`)
+- **The link to submit: https://krikbuzz-live-589s.onrender.com**. One origin serves the web app (`/`), the API (`/api/*`; health: `GET /api/health`) and the live feed (`/ws`). The free server sleeps after 15 idle minutes, so the first visit after that takes about a minute.
 - Live feed: `wss://krikbuzz-live-589s.onrender.com/ws?matchId=demo`. Add `&since=<seq>` to get the balls after that seq first, then the live ones.
+- Mirror: https://krikbuzz-live-nine.vercel.app, the same web app on Vercel, calling the server above. It shows the page at once while the server wakes.
 
 ## Test logins
 
@@ -40,9 +40,9 @@ Built for the AccioJob India AI Open, Round 2.
 Needs Node 22 (`>=22.12 <23`) and Postgres.
 
 1. `npm ci`
-2. Copy `.env.example` to `.env` in the repo root and fill it in (names below). For the web app, put the `NEXT_PUBLIC_*` values in `apps/web/.env.local`.
+2. Copy `.env.example` to `.env` in the repo root and fill it in (names below). For `npm run dev`, where the web app runs on its own port, put the `NEXT_PUBLIC_*` values in `apps/web/.env.local`.
 3. `npm run migrate`, then `npm run seed`. The seed creates the demo match and the admin user, and is safe to run again.
-4. `npm run dev`: the API and WebSocket on port 4000, the web app on port 3000.
+4. `npm run dev`: the API and WebSocket on port 4000, the web app on port 3000. Or, as in production, `npm run build` then `npm start -w @krikbuzz/server`: one server on port 4000 for the app, the API and the WebSocket.
 
 Point `DATABASE_URL` at a local database: the server's simulator bowls balls into whichever database it is given. `SIM_ENABLED=false` turns the simulator off.
 
@@ -50,28 +50,28 @@ Point `DATABASE_URL` at a local database: the server's simulator bowls balls int
 
 `.env.example` lists every name with a comment and no values.
 
-| Name                                        | Meaning                                                                                                               |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                              | Postgres connection string (required)                                                                                 |
-| `JWT_SECRET`                                | At least 32 random characters (required)                                                                              |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | The seeded admin; the password has at least 8 characters (required)                                                   |
-| `CORS_ORIGIN`                               | Comma-separated web origins, e.g. `http://localhost:3000` (required)                                                  |
-| `PORT`                                      | Default 4000                                                                                                          |
-| `TRUST_PROXY_HOPS`                          | Proxies in front of the server, default 1; 0 locally                                                                  |
-| `AUTH_RATE_LIMIT_MAX`                       | Signups and logins per IP per minute, default 120                                                                     |
-| `SIM_INTERVAL_MS`, `SIM_ENABLED`            | The simulator: milliseconds between balls (default 2500), and on or off (default on)                                  |
-| `PRE_MATCH_MS`, `INNINGS_BREAK_MS`          | Breaks without balls: after a match's result (default 20000) and after innings 1 (default 10000); 0 = no break        |
-| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`  | The AI: `groq` or `gemini`. Set all three or none; without a key the server uses templates                            |
-| `LLM_MAX_PER_MINUTE`                        | LLM calls in any 60 s, for AI commentary, Ask and the chat check together, default 8; commentary may use at most 70%  |
-| `LLM_DAILY_BUDGET`                          | LLM calls per UTC day, for the same three together, default 100; commentary may use at most 70%; 0 means no LLM calls |
-| `LOG_PROXY_CHAIN`                           | Temporary deploy diagnostic, default false                                                                            |
-| `TEST_DATABASE_URL`                         | Tests only: a local database whose name ends in `_test`. The tests wipe it                                            |
-| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | Web app: the API's base URL, and the WebSocket URL ending in `/ws`                                                    |
+| Name                                        | Meaning                                                                                                                                                                                                     |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                              | Postgres connection string (required)                                                                                                                                                                       |
+| `JWT_SECRET`                                | At least 32 random characters (required)                                                                                                                                                                    |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | The seeded admin; the password has at least 8 characters (required)                                                                                                                                         |
+| `CORS_ORIGIN`                               | Comma-separated web origins, e.g. `http://localhost:3000` (required)                                                                                                                                        |
+| `PORT`                                      | Default 4000                                                                                                                                                                                                |
+| `TRUST_PROXY_HOPS`                          | Proxies in front of the server, default 1; 0 locally                                                                                                                                                        |
+| `AUTH_RATE_LIMIT_MAX`                       | Signups and logins per IP per minute, default 120                                                                                                                                                           |
+| `SIM_INTERVAL_MS`, `SIM_ENABLED`            | The simulator: milliseconds between balls (default 2500), and on or off (default on)                                                                                                                        |
+| `PRE_MATCH_MS`, `INNINGS_BREAK_MS`          | Breaks without balls: after a match's result (default 20000) and after innings 1 (default 10000); 0 = no break                                                                                              |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`  | The AI: `groq` or `gemini`. Set all three or none; without a key the server uses templates                                                                                                                  |
+| `LLM_MAX_PER_MINUTE`                        | LLM calls in any 60 s, for AI commentary, Ask and the chat check together, default 8; commentary may use at most 70%                                                                                        |
+| `LLM_DAILY_BUDGET`                          | LLM calls per UTC day, for the same three together, default 100; commentary may use at most 70%; 0 means no LLM calls                                                                                       |
+| `LOG_PROXY_CHAIN`                           | Temporary deploy diagnostic, default false                                                                                                                                                                  |
+| `TEST_DATABASE_URL`                         | Tests only: a local database whose name ends in `_test`. The tests wipe it                                                                                                                                  |
+| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | Web app on another origin (`npm run dev`, the Vercel mirror): the API's base URL, and the WebSocket URL ending in `/ws`. Leave both empty when the server serves the built app: it then uses its own origin |
 
 ## Checks
 
 - `npm test` runs the server and web tests. Tests that need Postgres use `TEST_DATABASE_URL`, and are reported as skipped without it. On 25 Dec: server 58 files and 841 tests, web 8 files and 57 tests, all passing.
-- `npm run typecheck`, `npm run lint` (ESLint and Prettier), `npm run build`.
+- `npm run typecheck`, `npm run lint` (ESLint and Prettier), `npm run build` (compiles the server and exports the web app to `apps/web/out`, which the server serves).
 - Load test: `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo 50`
 - Smoke test of a deployment: `npx tsx apps/server/src/scripts/smoke.ts https://<api-host> --origin https://<web-origin>`
 

@@ -24,6 +24,14 @@ it('loads public data with GET and no bearer token', async () => {
   expect(options?.body).toBeUndefined();
 });
 
+it("uses the page's own origin when no API URL is configured (the app served by the API server)", async () => {
+  vi.stubEnv('NEXT_PUBLIC_API_URL', '');
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ messages: [] }));
+  vi.stubGlobal('fetch', request);
+  await api('/api/matches/demo/chat?limit=50');
+  expect(request.mock.calls[0]![0]).toBe('/api/matches/demo/chat?limit=50');
+});
+
 it('posts JSON with the supplied bearer token', async () => {
   const request = respondWith(Response.json({ message: { id: 1 } }, { status: 201 }));
   const body = { text: 'Great catch!' };

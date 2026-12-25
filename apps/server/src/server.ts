@@ -49,6 +49,9 @@ export interface ServerOptions {
   llm?: LlmProvider | null;
   // Chat moderation. Default: defaultModerator below. Tests pass a fake.
   moderator?: Moderator;
+  // The web app's static export to serve on the same origin (http/web-app.ts). index.ts passes
+  // it when the web app is built; tests leave it out and get the API alone.
+  webDir?: string | null;
 }
 
 // The word list, then, when an LLM is configured, the LLM check (chat/llm-moderator.ts) within
@@ -81,7 +84,7 @@ export function startServer(config: Config, options: ServerOptions = {}): Promis
     provider: llm,
     limiter,
   });
-  const app = createApp({ config, pool, hub, moderator, asker });
+  const app = createApp({ config, pool, hub, moderator, asker, webDir: options.webDir ?? null });
   const httpServer = createServer(app);
 
   // Bowls for the demo match whether or not anyone is connected. Each tick checks the

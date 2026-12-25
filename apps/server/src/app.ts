@@ -11,6 +11,7 @@ import type { Config } from './config.js';
 import { cors } from './http/cors.js';
 import { errorHandler, notFound } from './http/errors.js';
 import { logProxyChain } from './http/proxy-chain.js';
+import { serveWebApp } from './http/web-app.js';
 import { createMatchesRouter } from './matches/routes.js';
 import { createPredictionsRouter } from './predictions/routes.js';
 import type { Hub } from './realtime/hub.js';
@@ -26,6 +27,9 @@ export interface AppDependencies {
   // Ask (T-015). server.ts passes one with the configured LLM; the default has none, so it
   // answers simple questions from the facts and says AI is unavailable for the rest.
   asker?: Asker;
+  // The web app's static export to serve after the API (http/web-app.ts), or null for the API
+  // alone. index.ts passes it when the web app is built; tests leave it out.
+  webDir?: string | null;
 }
 
 // Builds the Express application: routes and middleware only.
@@ -41,6 +45,7 @@ export function createApp({
     // No LLM, so no call is ever taken.
     limiter: createLlmLimiter({ perMinute: 0, perDay: 0 }),
   }),
+  webDir = null,
 }: AppDependencies): Express {
   const app = express();
 
@@ -86,6 +91,13 @@ export function createApp({
   app.use('/api/matches', createPredictionsRouter({ pool, jwtSecret: config.jwtSecret }));
   app.use('/api/matches', createChatRouter({ pool, jwtSecret: config.jwtSecret, hub, moderator }));
   app.use('/api/matches', createAskRouter({ jwtSecret: config.jwtSecret, asker }));
+
+  // An unknown /api path is a JSON 404 here, so the web app below never answers it.
+  app.use('/api', notFound);
+  // The web app, when built: its files, then index.html for any page path.
+  if (webDir !== null) {
+    app.use(serveWebApp(webDir));
+  }
 
   // These two must stay last: unknown routes, then the single error formatter.
   app.use(notFound);

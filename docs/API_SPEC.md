@@ -10,6 +10,8 @@
 ```json
 { "error": { "code": "VALIDATION_ERROR", "message": "Password must be at least 8 characters" } }
 ```
+Unknown paths under `/api` get 404 NOT_FOUND (`"Route not found"`). Since 25 Dec the server also serves the web app on the same origin: other GET paths get its pages, and a missing file (a path with a file extension) gets the same JSON 404.
+
 Codes: 400 VALIDATION_ERROR, 401 UNAUTHORIZED / INVALID_CREDENTIALS, 403 FORBIDDEN, 404 NOT_FOUND, 409 EMAIL_TAKEN / ALREADY_PREDICTED / OVER_LOCKED, 422 MESSAGE_BLOCKED / NAME_BLOCKED, 429 RATE_LIMITED, 500 INTERNAL (no stack traces). The brief fixes only the status 422 for moderated chat (the code names are ours: `MESSAGE_BLOCKED` since 23 Dec); the other status codes are ours (ASSUMPTION: standard HTTP meanings).
 
 **Match status values:** `"live" | "stopped" | "upcoming" | "innings_break"` in the matches list, the simulate response and the `match_status` message. The database keeps only `live` or `stopped` (the admin's switch); a live match in a break shows the break instead (24 Dec, "Breaks" below).

@@ -41,13 +41,21 @@ function ball(seq: number): Ball {
   };
 }
 
-async function start({ viewers = 4 }: { viewers?: number } = {}) {
+// `page` is the page's own address when the app is served by the API server itself: no API or
+// WebSocket URL is configured then, and both come from the page's origin.
+async function start({ viewers = 4, page }: { viewers?: number; page?: string } = {}) {
   vi.useFakeTimers();
-  vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test');
-  vi.stubEnv('NEXT_PUBLIC_WS_URL', 'wss://api.test/ws');
+  if (page === undefined) {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test');
+    vi.stubEnv('NEXT_PUBLIC_WS_URL', 'wss://api.test/ws');
+  } else {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', '');
+    vi.stubEnv('NEXT_PUBLIC_WS_URL', '');
+    vi.stubGlobal('location', new URL(page));
+  }
   vi.stubGlobal('WebSocket', FakeSocket);
   const requests = vi.fn(async (url: string) => {
-    const { pathname } = new URL(url);
+    const { pathname } = new URL(url, page);
     if (pathname === '/api/matches') {
       const match: Match = {
         id: 'demo',
@@ -81,6 +89,21 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it("uses the page's own origin when no URLs are configured: https gives wss, http gives ws", async () => {
+  const secure = await start({ page: 'https://live.test/' });
+  expect(String(sockets[0]!.url)).toBe('wss://live.test/ws?matchId=demo&since=1');
+  expect(secure.requests.mock.calls.map(([url]) => url)).toEqual([
+    '/api/matches',
+    '/api/matches/demo/balls?since=0',
+  ]);
+  secure.stop();
+
+  sockets.length = 0;
+  const local = await start({ page: 'http://localhost:4000/' });
+  expect(String(sockets[0]!.url)).toBe('ws://localhost:4000/ws?matchId=demo&since=1');
+  local.stop();
 });
 
 it('uses REST only at startup and uses the server count before the first live ball', async () => {

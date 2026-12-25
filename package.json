@@ -12,7 +12,7 @@
     "dev": "concurrently --names server,web --prefix-colors blue,magenta --kill-others-on-fail \"npm run dev -w @krikbuzz/server\" \"npm run dev -w @krikbuzz/web\"",
     "dev:server": "npm run dev -w @krikbuzz/server",
     "dev:web": "npm run dev -w @krikbuzz/web",
-    "build": "npm run build --workspaces",
+    "build": "npm run build -w @krikbuzz/server",
     "test": "npm run test --workspaces",
     "lint": "npm run lint --workspaces && prettier --check .",
     "typecheck": "npm run typecheck --workspaces",

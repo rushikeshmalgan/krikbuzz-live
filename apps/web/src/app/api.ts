@@ -29,8 +29,9 @@ export class ApiError extends Error {
 type Options = { body?: object; token?: string; signal?: AbortSignal };
 
 export async function api<T>(path: string, { body, token, signal }: Options = {}): Promise<T> {
-  const base = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
-  if (!base) throw new Error('Missing API URL');
+  // Without NEXT_PUBLIC_API_URL the page was served by the API server itself (one link for
+  // both), so paths stay relative to the page's own origin.
+  const base = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '');
   const timeout = AbortSignal.timeout(15_000);
   const response = await fetch(base + path, {
     method: body ? 'POST' : 'GET',

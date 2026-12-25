@@ -59,7 +59,11 @@ async function initialDeliveries(signal: AbortSignal) {
 }
 
 function socketUrl(since: number) {
-  const url = new URL(process.env.NEXT_PUBLIC_WS_URL ?? '');
+  // Without NEXT_PUBLIC_WS_URL the page was served by the API server itself: the socket is on
+  // the page's own origin, ws: for an http: page and wss: for an https: one.
+  const configured = process.env.NEXT_PUBLIC_WS_URL;
+  const url = configured ? new URL(configured) : new URL('/ws', location.href);
+  if (!configured) url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   if (url.pathname === '/') url.pathname = '/ws';
   url.searchParams.set('matchId', 'demo');
   url.searchParams.set('since', String(since));
