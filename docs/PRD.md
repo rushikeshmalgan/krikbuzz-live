@@ -75,10 +75,10 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 
 ### Good to have and bonus (only after everything above works on the live link)
 - **FR-G1** (brief G1) Scale the WebSocket hub across 2 instances with Redis pub/sub, so both share balls and chat.
-- **FR-G2** (brief G2) AI innings summary with 3 highlights when an innings ends.
-- **FR-BONUS-01** Offline PWA scorecard: the last known score shows with no network.
-- **FR-BONUS-02** Push notifications for wickets.
-- **FR-BONUS-03** Voice "Ask the match".
+- **FR-G2** (brief G2) AI innings summary with 3 highlights when an innings ends. Not built.
+- **FR-BONUS-01** Offline PWA scorecard: the last known score shows with no network. Not built.
+- **FR-BONUS-02** Push notifications for wickets. Not built.
+- **FR-BONUS-03** Voice "Ask the match". Built 25 Dec: the browser's speech recognition fills the question box and the fan presses Ask; browsers without it (Firefox) show no microphone.
 
 ## 5. Business rules
 | Rule | Value |
