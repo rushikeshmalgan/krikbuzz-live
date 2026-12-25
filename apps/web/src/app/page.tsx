@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { useAccount } from './account';
 import { AuthSheet } from './auth-sheet';
 import { breakNotice } from './break-notice';
@@ -11,6 +11,7 @@ import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from
 import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
 import { Stadium } from './stadium';
+import { browserThemeEnv, switchTheme } from './theme-transition';
 
 const tabs = ['Live', 'Predict', 'Chat'] as const;
 type Tab = (typeof tabs)[number];
@@ -32,15 +33,11 @@ function useNow(active: boolean) {
 }
 
 function ThemeToggle() {
-  function toggle() {
-    const root = document.documentElement;
-    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    root.dataset.theme = next;
-    try {
-      localStorage.setItem('krikbuzz.theme', next);
-    } catch {
-      // The selection still applies to this page.
-    }
+  // The reveal starts from the button's centre, also when Enter or Space pressed it.
+  function toggle(event: MouseEvent<HTMLButtonElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const origin = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    switchTheme(origin, browserThemeEnv());
   }
 
   return (

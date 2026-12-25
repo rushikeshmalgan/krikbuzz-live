@@ -108,6 +108,10 @@
   --skeleton-score-height: 72px;
   --skeleton-row-width: 88%;
 
+  /* Motion. Every animation below is off under prefers-reduced-motion. */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --reveal-duration: 450ms;
+
   /* Flags */
   --flag-white: #fff;
   --india-saffron: #ff9933;
@@ -1131,6 +1135,29 @@ body:has(.chat-view) {
   @keyframes pulse {
     to {
       opacity: 0.4;
+    }
+  }
+}
+
+/* Theme switch: the new theme spreads in a circle from the toggle (theme-transition.ts sets
+   the centre and radius). The old theme stays still underneath. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-transition='theme']::view-transition-old(root) {
+    animation: none;
+  }
+
+  :root[data-transition='theme']::view-transition-new(root) {
+    mix-blend-mode: normal;
+    animation: theme-reveal var(--reveal-duration) var(--ease-out);
+  }
+
+  @keyframes theme-reveal {
+    from {
+      clip-path: circle(0 at var(--reveal-x) var(--reveal-y));
+    }
+
+    to {
+      clip-path: circle(var(--reveal-r) at var(--reveal-x) var(--reveal-y));
     }
   }
 }
