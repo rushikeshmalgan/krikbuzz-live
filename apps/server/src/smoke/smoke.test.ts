@@ -87,8 +87,8 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     return results.filter((result) => !result.ok);
   }
 
-  // A shorter hold than the live default (2 s): a local server closes an unknown match's
-  // socket within milliseconds.
+  // A shorter hold than the live default (2 s), so the checks that pass (they wait out the
+  // whole hold) stay quick.
   function smoke(options: SmokeOptions): Promise<CheckResult[]> {
     return runSmoke({ wsHoldMs: 500, ...options });
   }
@@ -113,11 +113,14 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     );
   });
 
+  // Here a long hold costs nothing: each check ends as soon as the 4004 arrives (about
+  // 0.2 s: the match check is the new pool's first query). With 0.5 s, a slow moment in a
+  // full test run (25 Dec) let both sockets "pass" before the close came.
   it('fails both WebSocket checks when the demo match is missing (the server closes with 4004)', async () => {
     await pool.query("DELETE FROM matches WHERE id = 'demo'");
     const baseUrl = await serve();
 
-    const results = await smoke({ baseUrl });
+    const results = await smoke({ baseUrl, wsHoldMs: 5000 });
 
     const failed = failures(results);
     expect(failed.map((result) => result.name)).toEqual([
@@ -127,7 +130,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')('runSmoke (TEST_DATABAS
     for (const result of failed) {
       expect(result.detail).toContain('then closed with code 4004 (Unknown match)');
     }
-  });
+  }, 15_000);
 
   it('never prints the generated password or the token', async () => {
     const baseUrl = await serve();
