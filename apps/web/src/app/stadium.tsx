@@ -13,8 +13,8 @@ export function Stadium() {
     >
       <defs>
         <linearGradient id="stadium-fade" x1="0" x2="1">
-          <stop stopColor="#fff" stopOpacity="0" />
-          <stop offset=".5" stopColor="#fff" />
+          <stop offset=".2" stopColor="#fff" stopOpacity="0" />
+          <stop offset=".7" stopColor="#fff" />
         </linearGradient>
         <mask id="stadium-mask">
           <rect width="300" height="210" fill="url(#stadium-fade)" />
