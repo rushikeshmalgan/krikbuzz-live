@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useAccount } from './account';
+import { Ask, useAsk } from './ask';
 import { AuthSheet } from './auth-sheet';
 import { breakNotice } from './break-notice';
 import { Chat, useChatCooldown } from './chat';
@@ -12,7 +13,7 @@ import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
 import { Stadium } from './stadium';
 
-const tabs = ['Live', 'Predict', 'Chat'] as const;
+const tabs = ['Live', 'Predict', 'Chat', 'Ask'] as const;
 type Tab = (typeof tabs)[number];
 
 // The time, once a second while `active` (a break's countdown); null until the first tick.
@@ -224,6 +225,7 @@ export default function HomePage() {
   const { match, balls, banner, error } = feed;
   const { picks, remember } = usePickHistory(session?.user.id, feed.scores, feed.balls);
   const cooldown = useChatCooldown(session?.user.id);
+  const asking = useAsk(session);
   const live = tab === 'Live';
   // An admin stop (match_status, or the list); a live ball after the replay clears it (feed.ts).
   const stopped = match?.status === 'stopped';
@@ -339,13 +341,15 @@ export default function HomePage() {
                     onPick={remember}
                     onSignIn={signIn}
                   />
-                ) : (
+                ) : tab === 'Chat' ? (
                   <Chat
                     cooldown={cooldown}
                     session={session}
                     onSignIn={signIn}
                     incoming={feed.chat}
                   />
+                ) : (
+                  <Ask session={session} onSignIn={signIn} state={asking} />
                 )}
               </>
             )}

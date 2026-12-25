@@ -31,6 +31,12 @@ export function TabIcon({ tab }: { tab: string }) {
         <>
           <path d="M20.9 10.5a9 9 0 1 1-7.4-7.4M16.8 10.7A5 5 0 1 1 13.3 7.2M12 12l5-5m0 0V4l3-2v2h2l-2 3z" />
         </>
+      ) : tab === 'Ask' ? (
+        <>
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M9.3 9.4a2.8 2.8 0 0 1 5.5.8c0 1.9-2.8 2.4-2.8 4.1" />
+          <circle cx="12" cy="17.4" r="1" fill="currentColor" stroke="none" />
+        </>
       ) : (
         <path d="M21.5 11.5a9.5 8.5 0 0 1-9.5 8.6c-1.5 0-2.9-.3-4.2-.9L3 21l1.2-4.8a8 8 0 0 1-1.7-4.7 9.5 8.5 0 0 1 19 0ZM8 10h8m-8 4h5" />
       )}

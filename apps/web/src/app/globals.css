@@ -910,6 +910,66 @@ body:has(.auth-sheet[open]) {
   font-size: var(--size-caption);
 }
 
+/* Ask */
+.ask-panel {
+  padding: var(--space-section) var(--gutter);
+}
+.ask-intro {
+  color: var(--secondary);
+  font-size: var(--size-caption);
+  margin-bottom: var(--space-lg);
+}
+.ask-composer {
+  padding: 0;
+  border-top: 0;
+  background: var(--clear);
+}
+.ask-label {
+  display: block;
+  margin-bottom: var(--space-sm);
+  font-size: var(--size-caption);
+  font-weight: var(--weight-semibold);
+}
+.ask-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-block: var(--space-md) var(--space-xl);
+}
+.ask-chip {
+  margin: 0;
+  min-height: var(--button-height);
+  padding: var(--space-sm) var(--space-lg);
+  border: var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--control-fill);
+  color: var(--text);
+  font-size: var(--size-caption);
+  font-weight: var(--weight-semibold);
+}
+.ask-chip:disabled {
+  color: var(--secondary);
+}
+.ask-list li {
+  padding-block: var(--space-xl);
+  border-top: var(--rule);
+  overflow-wrap: anywhere;
+}
+.ask-question {
+  font-weight: var(--weight-semibold);
+}
+.ask-answer {
+  margin-top: var(--space-xs);
+  line-height: var(--leading-commentary);
+  white-space: pre-wrap;
+}
+.ask-card time {
+  display: block;
+  margin-top: var(--space-xs);
+  color: var(--secondary);
+  font-size: var(--size-label);
+}
+
 /* Predict */
 .prediction,
 .picks,

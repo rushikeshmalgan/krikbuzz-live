@@ -3,10 +3,13 @@
 // 1. Before any LLM call, two refusals that need no model: a question about who will win, and a
 //    question about a player who is not in this match. They cost nothing and can't be talked
 //    out of by a clever prompt.
-// 2. Without an LLM (no LLM_API_KEY), simple questions (score, overs, run rate, target) get a
-//    fixed template answer from the facts; anything else is told AI is unavailable. The same
-//    when the shared LLM limit (limiter.ts) has no call left, or is paused after a 429.
-// 3. With an LLM: the facts and the rules go in the system prompt, the question alone in the
+// 2. A simple calculation (the score, overs, run rate or target, asked in plain words) gets a
+//    fixed template answer from the facts: exact, instant, and no LLM call. Simple means every
+//    word of the question is on a short list (simpleAnswer): "How did the last over go?" has
+//    "over" in it, but "last" makes it an open question, which the score would not answer.
+// 3. An open question goes to the LLM. Without one (no LLM_API_KEY), or when the shared LLM
+//    limit (limiter.ts) has no call left or is paused after a 429, it is told AI is unavailable.
+// 4. With an LLM: the facts and the rules go in the system prompt, the question alone in the
 //    user message. The answer is checked before it goes out: a number that isn't in the facts
 //    (FR-AI-02: never invent a number), a winner predicted, or a player not in the match, and
 //    it is replaced. A failure or a timeout (8 s) gets an honest fallback; the route still
@@ -92,10 +95,51 @@ function targetLine(s: Situation): string {
   return `${s.battingTeam} need ${count(runsNeeded, 'run')} from ${count(ballsLeft, 'ball')} to reach the target of ${target}${rate}.`;
 }
 
-// The simple questions a fixed template can answer, by the words they use.
-const SCORE_OR_OVERS = /\b(score|scores|scoreboard|total|overs?)\b/i;
-const RUN_RATE = /\brun ?rates?\b/i;
-const TARGET = /\b(target|chase|chasing|need|needs|needed|required|to win)\b/i;
+// The words of a simple question. At least one must ask for something: the score (SCORE_WORDS),
+// the run rate (RATE_WORDS) or the target (TARGET_WORDS); the rest may only be FILLER_WORDS or
+// the batting team's name. Any other word (who, best, last, first, left, a number, the other
+// team) makes the question open: the template would answer a different question. A modal
+// ("can they win?") is not filler either, so a hope or a guess goes to the LLM, which won't
+// predict.
+const SCORE_WORDS = new Set([
+  'score',
+  'scores',
+  'scored',
+  'scoreboard',
+  'total',
+  'runs',
+  'wicket',
+  'wickets',
+  'over',
+  'overs',
+]);
+const RATE_WORDS = new Set(['rate', 'rates', 'runrate', 'rr', 'crr']);
+const TARGET_WORDS = new Set([
+  'target',
+  'chase',
+  'chasing',
+  'need',
+  'needs',
+  'needed',
+  'require',
+  'requires',
+  'required',
+  'rrr',
+  'win',
+]);
+// "s", "ve" and "re" are what is left of "what's", "they've" and "they're".
+const FILLER_WORDS = new Set(
+  (
+    'what whats s is are was the a an of it its now right current currently so far at this ' +
+    'moment in on for to from off and please tell me us give how many much do does did has ' +
+    'have had been they them their ve re we team batting bowled match game innings still more ' +
+    'run got made make get fallen down lost yet'
+  ).split(' '),
+);
+
+// Lowercase words, in any script: "What’s" -> "what", "s"; "क्या" stays one word (\p{M} keeps
+// its vowel signs in it) and is on no list.
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
 // The template answer to a simple question, or null if it isn't one. A question that names a
 // player ("L. Brockway's score") is never simple: its answer isn't the team's score.
@@ -103,9 +147,20 @@ function simpleAnswer(question: string, { situation }: MatchFacts): string | nul
   if (playerNamesIn(question).length > 0) {
     return null;
   }
-  const runRate = RUN_RATE.test(question);
-  const target = TARGET.test(question);
-  if (!(SCORE_OR_OVERS.test(question) || runRate || target)) {
+  const team = new Set(wordsOf(situation.battingTeam));
+  const words = wordsOf(question);
+  const allowed = (word: string): boolean =>
+    FILLER_WORDS.has(word) ||
+    team.has(word) ||
+    SCORE_WORDS.has(word) ||
+    RATE_WORDS.has(word) ||
+    TARGET_WORDS.has(word);
+  if (!words.every(allowed)) {
+    return null;
+  }
+  const runRate = words.some((word) => RATE_WORDS.has(word));
+  const target = words.some((word) => TARGET_WORDS.has(word));
+  if (!(runRate || target || words.some((word) => SCORE_WORDS.has(word)))) {
     return null;
   }
   const parts = [scoreLine(situation)];
@@ -156,7 +211,7 @@ export function createAsker({
     } catch (error) {
       console.error(`Ask: the LLM failed: ${errorLabel(error)}`);
       const timedOut = error instanceof Error && error.name === 'TimeoutError';
-      return simpleAnswer(question, facts) ?? (timedOut ? NOT_IN_TIME : AI_FAILED);
+      return timedOut ? NOT_IN_TIME : AI_FAILED;
     }
     if (predictsAWinner(answer, facts.teams)) {
       console.warn('Ask: answer replaced (it predicted a winner)');
@@ -168,7 +223,7 @@ export function createAsker({
       unknownPlayers(answer, facts.players).length > 0
     ) {
       console.warn('Ask: answer replaced (not grounded in the facts)');
-      return simpleAnswer(question, facts) ?? UNGROUNDED;
+      return UNGROUNDED;
     }
     return answer;
   }
@@ -187,9 +242,14 @@ export function createAsker({
         const [teamA, teamB] = facts.teams;
         return `${absent.join(' and ')} ${absent.length === 1 ? 'is' : 'are'} not playing in this match (${teamA} v ${teamB}), so I have no facts about them.`;
       }
-      // Taken only now: the two refusals above cost no call.
+      // A simple calculation is answered exactly, without spending an LLM call.
+      const simple = simpleAnswer(question, facts);
+      if (simple !== null) {
+        return simple;
+      }
+      // Taken only now: the refusals and the simple answers above cost no call.
       if (provider === null || !limiter.take('ask')) {
-        return simpleAnswer(question, facts) ?? AI_UNAVAILABLE;
+        return AI_UNAVAILABLE;
       }
       return answerWithLlm(provider, facts, question);
     },

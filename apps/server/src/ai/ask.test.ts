@@ -66,7 +66,7 @@ describe('Ask with an LLM', () => {
   it('answers from the facts: they are in the system prompt with the rules, the question is the user message', async () => {
     const { provider, requests } = llmAnswering('Australia need 12 runs from 8 balls.');
 
-    const answer = await askerWith(provider).ask('demo', 'How many do Australia need?');
+    const answer = await askerWith(provider).ask('demo', 'How is the chase going?');
 
     expect(answer).toBe('Australia need 12 runs from 8 balls.');
     const [request] = requests;
@@ -74,9 +74,9 @@ describe('Ask with an LLM', () => {
     expect(request?.system).toMatch(/only the facts/i);
     expect(request?.system).toMatch(/doesn't include it/i);
     expect(request?.system).toMatch(/never predict/i);
-    expect(request?.user).toContain('How many do Australia need?');
+    expect(request?.user).toContain('How is the chase going?');
     // A question can't rewrite the rules: it is never part of the system prompt.
-    expect(request?.system).not.toContain('How many do Australia need?');
+    expect(request?.system).not.toContain('How is the chase going?');
     // T-015: temperature 0, the most predictable answer for the same facts.
     expect(request?.temperature).toBe(0);
   });
@@ -128,12 +128,35 @@ describe('Ask with an LLM', () => {
     expect(answer).toBe("Sorry, I couldn't answer that reliably from the match data.");
   });
 
-  it('gives a plain answer to a simple question when the LLM answer is rejected', async () => {
-    const { provider } = llmAnswering('The score is 500.');
+  it('answers a simple calculation from the facts, without asking the LLM', async () => {
+    const { provider, requests } = llmAnswering('The score is 500.');
 
     const answer = await askerWith(provider).ask('demo', "What's the score?");
 
+    expect(requests).toHaveLength(0);
     expect(answer).toBe('Australia are 34/2 after 3.4 overs.');
+  });
+
+  it('spends no LLM call on a simple question: with one call left, the next open question gets it', async () => {
+    const { provider, requests } = llmAnswering('L. Brockway made 20 runs off 12 balls.');
+    const asker = askerWith(provider, factsWith(), createLlmLimiter({ perMinute: 1, perDay: 1 }));
+
+    expect(await asker.ask('demo', 'What is the run rate?')).toBe(
+      'Australia are 34/2 after 3.4 overs. The run rate is 9.27.',
+    );
+    expect(await asker.ask('demo', 'How did Brockway bat?')).toBe(
+      'L. Brockway made 20 runs off 12 balls.',
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  it('sends an open question with a simple word in it to the LLM, and never answers it with the score', async () => {
+    const { provider, requests } = llmAnswering('The score is 500.');
+
+    const answer = await askerWith(provider).ask('demo', 'How did the last over go?');
+
+    expect(requests).toHaveLength(1);
+    expect(answer).toBe("Sorry, I couldn't answer that reliably from the match data.");
   });
 
   it(`answers honestly, with HTTP 200 material, when the LLM takes more than ${ASK_TIMEOUT_MS} ms`, async () => {
@@ -146,16 +169,6 @@ describe('Ask with an LLM', () => {
     await expect(answer).resolves.toBe(
       "Sorry, I couldn't get an answer in time. Please try again.",
     );
-  });
-
-  it('after a timeout, still answers a simple question from the facts', async () => {
-    vi.useFakeTimers();
-    const provider: LlmProvider = { complete: () => new Promise<string>(() => undefined) };
-
-    const answer = askerWith(provider).ask('demo', 'What is the run rate?');
-    await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
-
-    await expect(answer).resolves.toBe('Australia are 34/2 after 3.4 overs. The run rate is 9.27.');
   });
 
   it('answers honestly when the LLM fails', async () => {
@@ -213,15 +226,42 @@ describe('Ask with an LLM', () => {
 describe('Ask without an LLM (no LLM_API_KEY)', () => {
   it.each([
     ["What's the score?", 'Australia are 34/2 after 3.4 overs.'],
+    ['Score?', 'Australia are 34/2 after 3.4 overs.'],
+    ['What’s Australia’s score right now?', 'Australia are 34/2 after 3.4 overs.'],
+    ['How many wickets have fallen?', 'Australia are 34/2 after 3.4 overs.'],
     ['How many overs have been bowled?', 'Australia are 34/2 after 3.4 overs.'],
     ['What is the run rate?', 'Australia are 34/2 after 3.4 overs. The run rate is 9.27.'],
     [
       'What is the target?',
       'Australia are 34/2 after 3.4 overs. Australia need 12 runs from 8 balls to reach the target of 46 (required run rate 9).',
     ],
+    [
+      'How many runs do they need to win?',
+      'Australia are 34/2 after 3.4 overs. Australia need 12 runs from 8 balls to reach the target of 46 (required run rate 9).',
+    ],
   ])('answers "%s" from the facts with a fixed template', async (question, expected) => {
     expect(await askerWith(null).ask('demo', question)).toBe(expected);
   });
+
+  // A word off the short list makes a question open: the template would answer something else.
+  it.each([
+    'How did the last over go?',
+    'What was the score in the last over?',
+    'Who scored the most runs?',
+    'Which over went for the most runs?',
+    "What's India's score?",
+    'What did they score in the first innings?',
+    'How many overs are left?',
+    'Can they win?',
+    'Score क्या है?',
+  ])(
+    'says AI is unavailable for the open question "%s", though it has a simple word',
+    async (question) => {
+      expect(await askerWith(null).ask('demo', question)).toBe(
+        "AI answers aren't available right now. I can still tell you the score, overs, run rate and target.",
+      );
+    },
+  );
 
   it('says there is no target while the first innings is being played', async () => {
     const firstInnings: Situation = {
@@ -321,8 +361,26 @@ describe('Ask without an LLM (no LLM_API_KEY)', () => {
     );
   });
 
+  it.each(['How much more?', 'What is it?'])(
+    'says AI is unavailable for "%s": no word in it asks for the score, run rate or target',
+    async (question) => {
+      expect(await askerWith(null).ask('demo', question)).toBe(
+        "AI answers aren't available right now. I can still tell you the score, overs, run rate and target.",
+      );
+    },
+  );
+
   it('treats a question about a player as not simple, even with a simple word in it', async () => {
     expect(await askerWith(null).ask('demo', "What is L. Brockway's score?")).toBe(
+      "AI answers aren't available right now. I can still tell you the score, overs, run rate and target.",
+    );
+  });
+
+  it('treats a player as a player even when every word of the name is on the simple list', async () => {
+    // "A" and "Down" are both simple words; "A. Down's score" is still not the team's score.
+    const facts = { ...factsWith(), players: [...players, 'A. Down'] };
+
+    expect(await askerWith(null, facts).ask('demo', "What is A. Down's score?")).toBe(
       "AI answers aren't available right now. I can still tell you the score, overs, run rate and target.",
     );
   });
