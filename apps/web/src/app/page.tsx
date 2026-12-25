@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useAccount } from './account';
 import { AuthSheet } from './auth-sheet';
 import { chipKind } from './ball-chip';
@@ -13,7 +14,7 @@ import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
 import { rollDigits } from './score-roll';
 import { Stadium } from './stadium';
-import { browserThemeEnv, switchTheme } from './theme-transition';
+import { browserTransitionEnv, crossFade, switchTheme } from './view-transitions';
 
 const tabs = ['Live', 'Predict', 'Chat'] as const;
 type Moment = ReturnType<typeof highlight>;
@@ -40,7 +41,7 @@ function ThemeToggle() {
   function toggle(event: MouseEvent<HTMLButtonElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const origin = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-    switchTheme(origin, browserThemeEnv());
+    switchTheme(origin, browserTransitionEnv());
   }
 
   return (
@@ -211,6 +212,11 @@ function Over({ balls }: { balls: Ball[] }) {
 }
 
 function Commentary({ balls }: { balls: Ball[] }) {
+  const shownFrom = useShownFrom(balls);
+  // AI lines already there when the list first showed stay still; a later one shimmers in.
+  const [aiAtStart] = useState(
+    () => new Set(balls.filter((ball) => ball.commentarySource === 'ai').map((ball) => ball.seq)),
+  );
   return (
     <section className="commentary" aria-labelledby="commentary-title">
       <h2 id="commentary-title">Commentary</h2>
@@ -218,11 +224,20 @@ function Commentary({ balls }: { balls: Ball[] }) {
         {balls.toReversed().map((ball) => {
           const tag = highlight(ball);
           return (
-            <li key={ball.seq}>
+            <li key={ball.seq} className={ball.seq > shownFrom ? 'arrived' : undefined}>
               <b className="position">
                 {ball.over - 1}.{ball.ballInOver}
               </b>
-              <p>
+              {/* The key swaps the paragraph when the AI line replaces the template one, in
+                  place: the list keeps its order and length. */}
+              <p
+                key={ball.commentarySource ?? 'none'}
+                className={
+                  ball.commentarySource === 'ai' && !aiAtStart.has(ball.seq)
+                    ? 'ai-arrived'
+                    : undefined
+                }
+              >
                 {tag && (
                   <span className="tag" data-event={tag}>
                     {tag}
@@ -278,11 +293,14 @@ export default function HomePage() {
 
   useEffect(() => subscribe(setFeed), [attempt]);
   useEffect(() => {
-    function switchTab() {
+    function show() {
       setTab(tabs.find((item) => location.hash === '#' + item.toLowerCase()) ?? 'Live');
       window.scrollTo(0, 0);
     }
-    switchTab();
+    // A tab picked later cross-fades. flushSync renders the new tab inside the view
+    // transition's update, so the browser captures it as the incoming page.
+    const switchTab = () => crossFade(() => flushSync(show), browserTransitionEnv());
+    show();
     window.addEventListener('hashchange', switchTab);
     return () => window.removeEventListener('hashchange', switchTab);
   }, []);

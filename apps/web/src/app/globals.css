@@ -119,6 +119,12 @@
   --flash-opacity-six: 0.42;
   --pop-duration: 340ms;
   --live-pulse: 1.6s;
+  --line-duration: 360ms;
+  --shimmer-duration: 1.2s;
+  --tab-fade: 200ms;
+  --skeleton-sweep: 1.6s;
+  --shimmer-band: color-mix(in srgb, var(--accent) 75%, var(--ink));
+  --skeleton-glint: color-mix(in srgb, var(--ink) 7%, transparent);
 
   /* Flags */
   --flag-white: #fff;
@@ -1197,19 +1203,7 @@ body:has(.chat-view) {
   width: var(--skeleton-row-width);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .skeleton i {
-    animation: pulse 1.2s ease-in-out infinite alternate;
-  }
-
-  @keyframes pulse {
-    to {
-      opacity: 0.4;
-    }
-  }
-}
-
-/* Theme switch: the new theme spreads in a circle from the toggle (theme-transition.ts sets
+/* Theme switch: the new theme spreads in a circle from the toggle (view-transitions.ts sets
    the centre and radius). The old theme stays still underneath. */
 @media (prefers-reduced-motion: no-preference) {
   :root[data-transition='theme']::view-transition-old(root) {
@@ -1322,5 +1316,81 @@ body:has(.chat-view) {
     to {
       box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
     }
+  }
+}
+
+/* Commentary: a new line slides down into the top of the list. When the AI line replaces the
+   template one, a soft band of accent passes through the words, in place. */
+@media (prefers-reduced-motion: no-preference) {
+  .commentary .arrived {
+    animation: line-in var(--line-duration) var(--ease-out);
+  }
+
+  .commentary .ai-arrived {
+    background: linear-gradient(100deg, var(--ink) 35%, var(--shimmer-band) 50%, var(--ink) 65%) 0
+      0 / 300% 100% no-repeat;
+    background-clip: text;
+    animation: ai-shimmer var(--shimmer-duration) ease-in-out;
+  }
+
+  @keyframes line-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+  }
+
+  @keyframes ai-shimmer {
+    from {
+      color: var(--clear);
+      background-position: 100% 0;
+    }
+
+    to {
+      color: var(--clear);
+      background-position: 0 0;
+    }
+  }
+}
+
+/* Tabs cross-fade (view-transitions.ts). */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-transition])::view-transition-group(root) {
+    animation-duration: var(--tab-fade);
+  }
+}
+
+/* Loading: one glint sweeps across all the placeholders together (fixed to the viewport). */
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton i {
+    background-image: linear-gradient(
+      100deg,
+      var(--clear) 35%,
+      var(--skeleton-glint) 50%,
+      var(--clear) 65%
+    );
+    background-size: 300% 100%;
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+    animation: skeleton-sweep var(--skeleton-sweep) linear infinite;
+  }
+
+  @keyframes skeleton-sweep {
+    from {
+      background-position: 100% 0;
+    }
+
+    to {
+      background-position: 0 0;
+    }
+  }
+}
+
+/* Belt and braces: no view transition animates under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

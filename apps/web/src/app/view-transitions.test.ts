@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { revealRadius, switchTheme, THEME_KEY, type ThemeEnv } from './theme-transition';
+import {
+  crossFade,
+  revealRadius,
+  switchTheme,
+  THEME_KEY,
+  type TransitionEnv,
+} from './view-transitions';
 
 function fakeRoot(theme?: string) {
   const props = new Map<string, string>();
@@ -39,7 +45,7 @@ describe('switchTheme', () => {
   it('switches at once and saves the choice where view transitions are missing', () => {
     const { root, props } = fakeRoot('light');
     const storage = { setItem: vi.fn() };
-    const env: ThemeEnv = { root, reducedMotion: false, viewport, storage };
+    const env: TransitionEnv = { root, reducedMotion: false, viewport, storage };
 
     expect(switchTheme(origin, env)).toBe('dark');
     expect(root.dataset.theme).toBe('dark');
@@ -91,7 +97,7 @@ describe('switchTheme', () => {
   it('keeps the newer reveal when an older, skipped transition finishes', async () => {
     const { root, props } = fakeRoot('light');
     const { start, call } = fakeTransitions();
-    const env: ThemeEnv = { root, startViewTransition: start, reducedMotion: false, viewport };
+    const env: TransitionEnv = { root, startViewTransition: start, reducedMotion: false, viewport };
 
     switchTheme(origin, env);
     call(0).update();
@@ -127,5 +133,49 @@ describe('revealRadius', () => {
     expect(revealRadius({ x: 0, y: 0 }, viewport)).toBe(Math.hypot(390, 844));
     expect(revealRadius({ x: 195, y: 422 }, viewport)).toBe(Math.hypot(195, 422));
     expect(revealRadius({ x: 370, y: 820 }, viewport)).toBe(Math.hypot(370, 820));
+  });
+});
+
+describe('crossFade', () => {
+  it('changes the tab at once without view transitions or under reduced motion', () => {
+    const { root } = fakeRoot('light');
+    const { start } = fakeTransitions();
+    const update = vi.fn();
+
+    crossFade(update, { root, reducedMotion: false, viewport });
+    crossFade(update, { root, startViewTransition: start, reducedMotion: true, viewport });
+
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('runs the update inside a view transition', () => {
+    const { root } = fakeRoot('light');
+    const { start, call } = fakeTransitions();
+    const update = vi.fn();
+
+    crossFade(update, { root, startViewTransition: start, reducedMotion: false, viewport });
+    expect(update).not.toHaveBeenCalled();
+
+    call(0).update();
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it('takes over from a running theme reveal without inheriting its circle', async () => {
+    const { root, props } = fakeRoot('light');
+    const { start, call } = fakeTransitions();
+    const env: TransitionEnv = { root, startViewTransition: start, reducedMotion: false, viewport };
+
+    switchTheme(origin, env);
+    call(0).update();
+    crossFade(() => {}, env);
+    expect(root.dataset.transition).toBeUndefined();
+    expect(props.size).toBe(0);
+
+    // The skipped reveal finishing later leaves the theme it already applied.
+    call(0).finish();
+    await settle();
+    expect(root.dataset.theme).toBe('dark');
+    expect(root.dataset.transition).toBeUndefined();
   });
 });
