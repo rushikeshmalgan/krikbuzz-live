@@ -92,7 +92,7 @@ Status: built 24 Dec (`sim/breaks.ts`, `sim/simulator.ts`, `matches/views.ts`, `
 
 ### T-015c: Edge cases (24 Dec, your list of 30)
 
-The whole list came with the overnight brief (24 Dec night); the nine priority items done first (`df62119`) keep their notes. Each item is **Handled** (it already worked: where, and the test), **Fixed** (changed: what, and the test), **Accepted** (a known limit, and why; the documented ones are in ARCHITECTURE, "Free hosting") or **Blocked**. Nothing is Blocked. "Part 7" is the responsive check at 360 to 1440 px, still to come.
+The whole list came with the overnight brief (24 Dec night); the nine priority items done first (`df62119`) keep their notes. Each item is **Handled** (it already worked: where, and the test), **Fixed** (changed: what, and the test), **Accepted** (a known limit, and why; the documented ones are in ARCHITECTURE, "Free hosting") or **Blocked**. Nothing is Blocked. "Part 7", the responsive check at 360 to 1440 px, was done on 25 Dec (`876841d`, T-017).
 
 | # | Edge case | Status | Where and test |
 | --- | --- | --- | --- |
@@ -130,14 +130,15 @@ The whole list came with the overnight brief (24 Dec night); the nine priority i
 ## M4 Fri 25: UI
 ### T-016: Match page: scoreboard, ball feed, reconnect with last seq, prediction panel, leaderboard.
 ### T-017: Chat and Ask panels; loading, empty and error states; works at 360 px width; keyboard reachable; screen-reader basics (labels, focus order, live score in an `aria-live="polite"` region) (brief M7).
+Status (25 Dec): chat and the loading (with the waking text and its recovery), empty and paused states work, seen on a local build. Checked with Playwright at 320, 360, 390, 430, 768 and 1440 px with the widest content (a 50-character name, a 280-character unbroken message, "Paused" with "999 watching"): the header overflowed on phones and in the desktop column, fixed in `876841d`; nothing else overflowed. Not built: the Ask panel. Not checked this time: the final error state (after a minute of retries) and keyboard order.
 Verification: full journey on your phone in incognito.
 
 ## M5 Sat 26: harden and document
 ### T-018: Contract tests for every [contract] endpoint against the live URL.
 ### T-019: README.md (setup, `.env.example`, live link, test logins, **feature status**, AI usage log) and **ARCHITECTURE.md at the repo root** with diagram, **data model** (from DB_SCHEMA) and trade-offs (decision log) (brief checklist and declaration).
-Status (24 Dec): README.md written: live links, test logins (fans sign up; the admin login is for you to add), feature status, local setup, every `.env.example` name, the checks, the docs and the AI usage log. Still to do: the admin login, ARCHITECTURE.md at the repo root, and the feature status kept current until submission.
+Status (24 Dec): README.md written: live links, test logins (fans sign up; the admin login is for you to add), feature status, local setup, every `.env.example` name, the checks, the docs and the AI usage log. Still to do: the admin login, and the feature status kept current until submission. ARCHITECTURE.md moved to the repo root with a data model section on 25 Dec.
 ### T-020: Live load test with 50 and 200 clients; fix what breaks.
-Status (23 Dec): the first 50-client run passed, but an over's last ball took 883 ms of the 1 s limit. Fixed: that ball is now one statement (commit "perf: over-end ball in one statement"). 200 clients: not run yet.
+Status (23 Dec): the first 50-client run passed, but an over's last ball took 883 ms of the 1 s limit. Fixed: that ball is now one statement (commit "perf: over-end ball in one statement"). Status (25 Dec, `876841d`, live): 50 and then 200 read-only clients both passed. 200 clients: all connected; 3,600 of 3,600 ball events; nothing missed, repeated, out of order or closed early; at most 447 ms from bowling to arrival; the server's share p95 123 ms; fan-out spread (first to last client) median 37 ms, max 192 ms. The viewer count rose to 201 (the clients and one watcher) within 6 s and fell back to 1 within 2 s of the end. The window held 45 s of play and the start of a 20 s pre-match break, which the test doesn't count as missing balls. Nothing larger was run.
 ### T-021 (if time): G2 innings summary with 3 highlights.
 
 ## M6 Sun 27

@@ -34,7 +34,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 - **FR-AUTH-05** (ours; the brief requires no auth rate limit) Signup and login are limited per IP to `AUTH_RATE_LIMIT_MAX` requests per minute (default 120 since 23 Dec, so test suites aren't blocked even if the variable is forgotten). Over the limit → 429 `RATE_LIMITED`.
 
 ### Matches and live feed
-- **FR-MATCH-01** GET /api/matches returns the list of matches as a JSON array (ASSUMPTION: the brief says "list of matches"), including `demo`. Match status is `live` or `stopped`.
+- **FR-MATCH-01** GET /api/matches returns the list of matches as a JSON array (ASSUMPTION: the brief says "list of matches"), including `demo`. Match status is `live` or `stopped` (the admin's switch), and during a break `upcoming` or `innings_break` (FR-SIM-06).
 - **FR-SIM-01** (brief) The simulator produces at least one ball every 3 seconds for match `demo` (2.5 s by default), looping forever (a new cycle starts when the match ends), whether or not anyone is connected. Each innings has 5 overs (ASSUMPTION: the brief doesn't give a number).
 - **FR-SIM-02** Every ball has an integer `seq`, strictly increasing per match and **never reset or reused**, even across cycles, resets and server restarts.
 - **FR-SIM-03** After a server restart, the simulator continues from the last stored state.

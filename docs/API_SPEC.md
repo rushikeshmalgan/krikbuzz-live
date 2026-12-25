@@ -132,6 +132,7 @@ Close codes: 4004 unknown match, 4000 bad params.
 - Reasons (ours): 4000 `matchId is required`, `matchId must be given once` or `since must be a non-negative integer`; 4004 `Unknown match`.
 - 1011 `Server error` (ours): the database could not answer the match check or the replay. The client may reconnect.
 - The query and the match are checked after the handshake, so these refusals are close codes, never HTTP errors. Only a path other than `/ws` gets HTTP 404.
+- Hosting limit (measured 25 Dec): through the live host's proxy (Render), a close that the server starts never reaches the client, which sees 1006 about 20 s later instead. Against a local server the codes arrive at once (4000 within 4 ms, 4004 within 180 ms). Details: ARCHITECTURE.md, "Free hosting".
 
 Connection rules (ours):
 - Every message is a text frame of JSON.

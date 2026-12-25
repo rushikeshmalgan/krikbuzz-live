@@ -6,7 +6,7 @@ Real-time cricket match centre with AI (AccioJob India AI Open, Round 2). Scored
 - `docs/PRD.md`: what and why. Wins on behaviour.
 - `docs/API_SPEC.md`: endpoint contract. **[contract] items are fixed: never rename a path, field or response shape.**
 - `docs/DB_SCHEMA.md`: tables and constraints. Changes only through a new migration.
-- `docs/ARCHITECTURE.md`: how, plus the decision log.
+- `ARCHITECTURE.md` (repo root): how, the data model, plus the decision log.
 - `docs/TASKS.md`: the work, one task at a time.
 
 ## Commands

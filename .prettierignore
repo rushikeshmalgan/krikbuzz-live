@@ -7,3 +7,4 @@ next-env.d.ts
 # The spec documents are kept exactly as written.
 docs/
 CLAUDE.md
+ARCHITECTURE.md
