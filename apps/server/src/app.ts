@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import type { Pool } from 'pg';
 import { createAsker, type Asker } from './ai/ask.js';
 import { loadFacts } from './ai/facts.js';
+import { createLlmLimiter } from './ai/limiter.js';
 import { createAskRouter } from './ai/routes.js';
 import { createAuthRouter } from './auth/routes.js';
 import type { Moderator } from './chat/moderation.js';
@@ -37,6 +38,8 @@ export function createApp({
   asker = createAsker({
     loadFacts: (matchId) => loadFacts(pool, matchId, config.simulator),
     provider: null,
+    // No LLM, so no call is ever taken.
+    limiter: createLlmLimiter({ perMinute: 0, perDay: 0 }),
   }),
 }: AppDependencies): Express {
   const app = express();

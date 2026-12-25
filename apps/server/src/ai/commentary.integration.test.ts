@@ -11,8 +11,8 @@ import { createFanConnection, createHub, type FanSocket, type Hub } from '../rea
 import type { Outcome } from '../sim/engine.js';
 import { createSimulator, type Simulator } from '../sim/simulator.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
-import { createDailyBudget, type DailyBudget } from './budget.js';
 import { createCommentator, type Commentator } from './commentary.js';
+import { backOffOn429, createLlmLimiter, type LlmLimiter } from './limiter.js';
 import { LlmError, type LlmProvider, type LlmRequest } from './provider.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -107,9 +107,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       outcomes: Outcome[],
       {
         provider,
-        budget = createDailyBudget({ limit: 300 }),
+        // By default enough calls for every ball: commentary's share is 70 a minute, and a
+        // ball every 2.5 s is 24.
+        limiter = createLlmLimiter({ perMinute: 100, perDay: 1000 }),
         timeoutMs,
-      }: { provider: LlmProvider | null; budget?: DailyBudget; timeoutMs?: number },
+      }: { provider: LlmProvider | null; limiter?: LlmLimiter; timeoutMs?: number },
     ): Simulator {
       const script = [...outcomes];
       const simulator = createSimulator({
@@ -122,7 +124,8 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         pool,
         hub,
         provider,
-        budget,
+        limiter,
+        ballIntervalMs: 2500,
         teams: ['India', 'Australia'],
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       });
@@ -258,26 +261,27 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
     it('asks only while at least one fan is watching the match', async () => {
       watch('other'); // a fan of another match does not count
       const { provider, requests } = echoingLlm();
-      const budget = createDailyBudget({ limit: 300 });
-      const simulator = setUp('demo', [dot, dot], { provider, budget });
+      // Commentary may make 1 call a minute (70% of 2, rounded down): if the first ball took it,
+      // the second would get none.
+      const limiter = createLlmLimiter({ perMinute: 2, perDay: 100 });
+      const simulator = setUp('demo', [four, four], { provider, limiter });
 
       await simulator.tick();
       watch('demo');
       await simulator.tick();
       await settle();
 
-      // The first ball had nobody watching: no call, no budget used.
+      // The first ball had nobody watching: no call, nothing taken from the limit.
       expect(requests).toHaveLength(1);
-      expect(budget.used()).toBe(1);
       expect((await stored()).map((row) => row.source)).toEqual(['template', 'ai']);
     });
 
-    it('stops asking when the daily budget is used up: templates only, and fans see nothing else', async () => {
+    it('stops asking when its share of the day is used up (2 of 3): templates only, and fans see nothing else', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
       const simulator = setUp('demo', [dot, one, dot], {
         provider,
-        budget: createDailyBudget({ limit: 2 }),
+        limiter: createLlmLimiter({ perMinute: 100, perDay: 3 }),
       });
 
       await ticks(simulator, 3);
@@ -294,6 +298,130 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         'commentary',
         'commentary',
       ]);
+    });
+
+    it("when its share can't cover every ball (14 calls a minute for 24 balls), asks only about big moments; other balls keep their template, silently", async () => {
+      watch('tiny');
+      const { provider, requests } = echoingLlm();
+      const logged = [
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+        vi.spyOn(console, 'error').mockImplementation(() => undefined),
+      ];
+      // As above: 1, wicket; 2, four; 3, six; 4 and 5, dots; 6, a dot that ends the over and the
+      // innings; 7, six; 8, four; 9, the single that ends the match.
+      const simulator = setUp('tiny', [wicket, four, six, dot, dot, dot, six, four, one], {
+        provider,
+        limiter: createLlmLimiter({ perMinute: 20, perDay: 1000 }),
+      });
+
+      await ticks(simulator, 9);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 6, 7, 8, 9]), {
+        timeout: 3000,
+      });
+      await settle();
+
+      expect(requests).toHaveLength(7);
+      expect((await stored('tiny')).map((row) => row.source)).toEqual([
+        'ai',
+        'ai',
+        'ai',
+        'template',
+        'template',
+        'ai',
+        'ai',
+        'ai',
+        'ai',
+      ]);
+      for (const log of logged) {
+        expect(log).not.toHaveBeenCalled();
+        log.mockRestore();
+      }
+    });
+
+    it('never spends a call on an ordinary ball that a big moment then needs: with 1 a minute, a dot and then a four, the four gets it', async () => {
+      watch('demo');
+      const { provider, requests } = echoingLlm();
+      const simulator = setUp('demo', [dot, four], {
+        provider,
+        limiter: createLlmLimiter({ perMinute: 2, perDay: 100 }),
+      });
+
+      await ticks(simulator, 2);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([2]), { timeout: 3000 });
+      await settle();
+
+      expect(requests).toHaveLength(1);
+      expect((await stored()).map((row) => row.source)).toEqual(['template', 'ai']);
+    });
+
+    it('makes at most its share of the minute (5 of 8), however many big moments; the rest keep their template, silently', async () => {
+      watch('demo');
+      const { provider, requests } = echoingLlm();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const simulator = setUp('demo', [four, four, four, four, four, four, four], {
+        provider,
+        limiter: createLlmLimiter({ perMinute: 8, perDay: 100 }),
+      });
+
+      await ticks(simulator, 7);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4, 5]), { timeout: 3000 });
+      await settle();
+
+      expect(requests).toHaveLength(5);
+      expect((await stored()).map((row) => row.source)).toEqual([
+        'ai',
+        'ai',
+        'ai',
+        'ai',
+        'ai',
+        'template',
+        'template',
+      ]);
+      expect(errors).not.toHaveBeenCalled();
+      errors.mockRestore();
+    });
+
+    it('after a 429 asks nothing for 60 s (templates meanwhile, no retry), then asks again', async () => {
+      watch('demo');
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      let time = Date.now();
+      const limiter = createLlmLimiter({ perMinute: 100, perDay: 1000, now: () => time });
+      const echo = echoingLlm();
+      let calls = 0;
+      const provider: LlmProvider = {
+        complete: (request, signal) => {
+          calls += 1;
+          return calls === 1
+            ? Promise.reject(new LlmError('HTTP_429', 'The LLM answered HTTP 429'))
+            : echo.provider.complete(request, signal);
+        },
+      };
+      // As server.ts wires it: the provider every feature uses pauses them all after a 429.
+      const simulator = setUp('demo', [four, six, four], {
+        provider: backOffOn429(provider, limiter),
+        limiter,
+      });
+
+      await simulator.tick();
+      await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+      await simulator.tick();
+      time += 60_000;
+      await simulator.tick();
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([3]), { timeout: 3000 });
+      await settle();
+
+      // The 429 call was not retried, and the six bowled during the pause asked nothing.
+      expect(calls).toBe(2);
+      expect((await stored()).map((row) => row.source)).toEqual(['template', 'template', 'ai']);
+      expect(warnings.mock.calls.map((call) => String(call[0]))).toEqual([
+        'LLM rate limit (LlmError HTTP_429): no LLM calls for 60 s',
+      ]);
+      expect(errors.mock.calls.map((call) => String(call[0]))).toEqual([
+        'AI commentary failed: LlmError HTTP_429; seq 1 keeps its template',
+      ]);
+      warnings.mockRestore();
+      errors.mockRestore();
     });
 
     // A fake LLM that counts its calls and answers with `reply`.
@@ -417,13 +545,14 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
 
     it('does nothing without an LLM (no LLM_API_KEY): every ball keeps its template', async () => {
       watch('demo');
-      const budget = createDailyBudget({ limit: 300 });
-      const simulator = setUp('demo', [four, six], { provider: null, budget });
+      // 1 commentary call a minute: still there afterwards, so neither ball took it.
+      const limiter = createLlmLimiter({ perMinute: 2, perDay: 100 });
+      const simulator = setUp('demo', [four, six], { provider: null, limiter });
 
       await ticks(simulator, 2);
       await settle();
 
-      expect(budget.used()).toBe(0);
+      expect(limiter.take('commentary')).toBe(true);
       expect((await stored()).map((row) => row.source)).toEqual(['template', 'template']);
     });
 

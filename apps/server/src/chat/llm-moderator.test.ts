@@ -1,8 +1,8 @@
 // The LLM half of chat moderation, with a fake provider: what it asks, how it reads the answer,
-// and its daily budget. The whole chain (word list first, timeout, fallback) is in
+// and the shared LLM limit. The whole chain (word list first, timeout, fallback) is in
 // moderation.test.ts; the route, as server.ts wires it, in chat.integration.test.ts.
 import { describe, expect, it, vi } from 'vitest';
-import { createDailyBudget } from '../ai/budget.js';
+import { createLlmLimiter } from '../ai/limiter.js';
 import { LlmError, type LlmProvider, type LlmRequest } from '../ai/provider.js';
 import { createLlmModerator, parseVerdict } from './llm-moderator.js';
 import { createModerator } from './moderation.js';
@@ -20,7 +20,7 @@ function fakeProvider(reply: (request: LlmRequest) => Promise<string>) {
   return { provider, requests, signals };
 }
 
-const plenty = () => createDailyBudget({ limit: 100 });
+const plenty = () => createLlmLimiter({ perMinute: 100, perDay: 100 });
 
 describe('parseVerdict', () => {
   it.each([
@@ -46,7 +46,7 @@ describe('parseVerdict', () => {
 describe('createLlmModerator', () => {
   it('sends the message as the user turn, the rules as the system prompt, at temperature 0, with the signal', async () => {
     const { provider, requests, signals } = fakeProvider(() => Promise.resolve('ALLOW'));
-    const moderator = createLlmModerator({ provider, budget: plenty() });
+    const moderator = createLlmModerator({ provider, limiter: plenty() });
     const controller = new AbortController();
 
     expect(await moderator.moderate('Kohli is finished, drop him', controller.signal)).toBe(
@@ -65,7 +65,7 @@ describe('createLlmModerator', () => {
   it('blocks when the LLM says BLOCK', async () => {
     const { provider } = fakeProvider(() => Promise.resolve('BLOCK'));
 
-    expect(await createLlmModerator({ provider, budget: plenty() }).moderate('a threat')).toBe(
+    expect(await createLlmModerator({ provider, limiter: plenty() }).moderate('a threat')).toBe(
       'block',
     );
   });
@@ -74,7 +74,7 @@ describe('createLlmModerator', () => {
     const { provider } = fakeProvider(() => Promise.resolve('This message seems fine to me.'));
 
     await expect(
-      createLlmModerator({ provider, budget: plenty() }).moderate('hello'),
+      createLlmModerator({ provider, limiter: plenty() }).moderate('hello'),
     ).rejects.toMatchObject({ name: 'LlmError', code: 'MALFORMED' });
   });
 
@@ -82,33 +82,47 @@ describe('createLlmModerator', () => {
     const failure = new LlmError('HTTP_429', 'The LLM answered HTTP 429');
     const { provider } = fakeProvider(() => Promise.reject(failure));
 
-    await expect(createLlmModerator({ provider, budget: plenty() }).moderate('hello')).rejects.toBe(
-      failure,
-    );
+    await expect(
+      createLlmModerator({ provider, limiter: plenty() }).moderate('hello'),
+    ).rejects.toBe(failure);
   });
 
-  it('stops asking once the daily budget is used up: LlmError BUDGET_USED, no call', async () => {
+  it('stops asking when the shared LLM limit says no: LlmError LIMIT_REACHED, no call', async () => {
     const { provider, requests } = fakeProvider(() => Promise.resolve('ALLOW'));
-    const moderator = createLlmModerator({ provider, budget: createDailyBudget({ limit: 2 }) });
+    const limiter = createLlmLimiter({ perMinute: 2, perDay: 100 });
+    const moderator = createLlmModerator({ provider, limiter });
 
     await moderator.moderate('one');
     await moderator.moderate('two');
-    await expect(moderator.moderate('three')).rejects.toMatchObject({ code: 'BUDGET_USED' });
+    await expect(moderator.moderate('three')).rejects.toMatchObject({ code: 'LIMIT_REACHED' });
 
     expect(requests.map((request) => request.user)).toEqual(['one', 'two']);
+  });
+
+  it('keeps its reserve: after commentary has used its share of the minute, the chat check still asks', async () => {
+    const { provider, requests } = fakeProvider(() => Promise.resolve('ALLOW'));
+    const limiter = createLlmLimiter({ perMinute: 8, perDay: 100 });
+    for (let i = 0; i < 5; i += 1) {
+      expect(limiter.take('commentary')).toBe(true);
+    }
+    expect(limiter.take('commentary')).toBe(false);
+
+    expect(await createLlmModerator({ provider, limiter }).moderate('what a catch')).toBe('allow');
+    expect(requests).toHaveLength(1);
   });
 });
 
 describe('the whole chain: createModerator({ llm: createLlmModerator(...) })', () => {
-  function chain(reply: (request: LlmRequest) => Promise<string>, limit = 100) {
+  function chain(reply: (request: LlmRequest) => Promise<string>, perDay = 100) {
     const fake = fakeProvider(reply);
+    const limiter = createLlmLimiter({ perMinute: 100, perDay });
     const moderator = createModerator({
-      llm: createLlmModerator({ provider: fake.provider, budget: createDailyBudget({ limit }) }),
+      llm: createLlmModerator({ provider: fake.provider, limiter }),
     });
     return { moderator, requests: fake.requests };
   }
 
-  it('blocks a word-list word without asking the LLM or using the budget', async () => {
+  it('blocks a word-list word without asking the LLM or using the limit', async () => {
     const { moderator, requests } = chain(() => Promise.resolve('ALLOW'));
 
     expect(await moderator.moderate('you bastard')).toBe('block');
@@ -121,7 +135,7 @@ describe('the whole chain: createModerator({ llm: createLlmModerator(...) })', (
     expect(await moderator.moderate('I know where you live')).toBe('block');
   });
 
-  it('allows when the LLM answers something malformed, fails, or the budget is used up', async () => {
+  it('allows when the LLM answers something malformed, fails, or the limit says no', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     expect(await chain(() => Promise.resolve('Hmm.')).moderator.moderate('hi')).toBe('allow');
@@ -134,7 +148,7 @@ describe('the whole chain: createModerator({ llm: createLlmModerator(...) })', (
     expect(errors.mock.calls.map((call) => String(call[0]))).toEqual([
       'Moderation fell back to the word list: LlmError MALFORMED',
       'Moderation fell back to the word list: LlmError HTTP_500',
-      'Moderation fell back to the word list: LlmError BUDGET_USED',
+      'Moderation fell back to the word list: LlmError LIMIT_REACHED',
     ]);
     errors.mockRestore();
   });

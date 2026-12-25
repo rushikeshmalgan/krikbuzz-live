@@ -91,8 +91,9 @@ Field rules:
 - `batter` and `bowler` are invented players (no real cricketer's name: the simulator makes up every run and wicket).
 - `commentary` is a template line written **with the ball**, so every ball has commentary from the start, and `commentarySource` is `"template"` (decided 23 Dec). The last ball of an innings also gives the total and the target; the last ball of a match gives the result.
 - While at least one fan is connected to the match, T-014 asks the LLM for an AI line **after** the ball is broadcast (it never delays the ball), replaces the stored line and sets `commentarySource` to `"ai"`; the WebSocket `commentary` message sends the new line. If the LLM fails, the template line stays.
-  - For every ball while at least one fan of the match is connected (24 Dec; big moments only before).
-  - At most `LLM_DAILY_BUDGET` calls per UTC day (default 300: at a ball every 2.5 s, about 12.5 minutes of watching). After that, template lines only until the next day, and fans are sent no other message.
+  - While at least one fan of the match is connected, within one LLM limit shared with Ask and the chat check (25 Dec): at most `LLM_MAX_PER_MINUTE` calls in any 60 s (default 8) and `LLM_DAILY_BUDGET` per UTC day (default 100), of which commentary may use at most 70% (5 a minute and 70 a day at the defaults).
+  - Every ball when commentary's share covers a ball every `SIM_INTERVAL_MS` (35 or more a minute at 2.5 s). Otherwise big moments only: a wicket, a four or a six off the bat, and an over's last ball (which includes an innings' last ball and the result). The other balls keep their template line, as does every ball once the share is used up, and fans are sent no other message.
+  - After a 429 from the provider, no LLM call at all for 60 s: template lines meanwhile.
   - The LLM gets 3 s. A line with a number that isn't in the ball's facts, a player who isn't in the match or a predicted winner is thrown away (the template line stays).
 - `commentary` and `commentarySource` are both `null` only for balls stored before migration 002 (23 Dec).
 - `createdAt` is when the ball was bowled, on the server's clock (ISO 8601 in UTC, with milliseconds).
@@ -172,7 +173,7 @@ Side effects: insert into chat_messages, then broadcast `type: "chat"` to the ma
 Rate limit: 5 messages per 10 s (brief) **per user** (ASSUMPTION: the brief doesn't say per what), a sliding window in the server's memory. Every attempt that passes the body check counts, including one that moderation then blocks or whose match doesn't exist. An attempt refused with 429 doesn't count, so waiting `Retry-After` seconds is always enough.
 Moderation (24 Dec), after the rate limit:
 1. The word list (`chat/word-list.ts`). A hit is final (422), and the LLM is never asked.
-2. When an LLM is configured, the LLM check (`chat/llm-moderator.ts`): the same provider as AI commentary and Ask, asked for one word, ALLOW or BLOCK, within 3 s. A timeout, a failure, any other answer or a used-up daily budget (`LLM_MODERATION_DAILY_BUDGET`, default 300 checks per UTC day, apart from commentary's) means the word list's answer stands: the message is allowed. Logs carry only the error type and code, never the text.
+2. When an LLM is configured, the LLM check (`chat/llm-moderator.ts`): the same provider as AI commentary and Ask, asked for one word, ALLOW or BLOCK, within 3 s. A timeout, a failure, any other answer, no call left in the LLM limit shared with commentary and Ask (`LLM_MAX_PER_MINUTE`, `LLM_DAILY_BUDGET`; commentary can't use the last 30%), or the 60 s pause after a 429 means the word list's answer stands: the message is allowed. Logs carry only the error type and code, never the text.
 3. Then the message is stored and broadcast.
 
 ### GET /api/matches/:id/chat?limit=50  (ours, 23 Dec: for the chat panel)
@@ -194,7 +195,7 @@ Details (ours, built 24 Dec):
 - The answer uses only facts read with SQL for the match's current cycle: the score, overs, run rate, target and required rate, the last 12 balls, the batters' and bowlers' totals, who is at the crease, and both line-ups.
 - Refused without an LLM call, still 200: a question about who will win or how the match will end, and a question about a player in neither line-up (`"V. Halbe is not playing in this match (India v Australia), so I have no facts about them."`).
 - An LLM answer with a number that isn't in the facts, a predicted winner or a player not in the match is replaced: `"Sorry, I couldn't answer that reliably from the match data."`, or the fixed answer below for a simple question.
-- Without an LLM (no `LLM_API_KEY`): simple questions about the score, overs, run rate or target get a fixed answer from the facts (`"Australia are 34/2 after 3.4 overs. The run rate is 9.27."`); anything else gets `"AI answers aren't available right now. I can still tell you the score, overs, run rate and target."`
+- Without an LLM (no `LLM_API_KEY`), or with no call left in the shared LLM limit or during the 60 s pause after a 429 (25 Dec): simple questions about the score, overs, run rate or target get a fixed answer from the facts (`"Australia are 34/2 after 3.4 overs. The run rate is 9.27."`); anything else gets `"AI answers aren't available right now. I can still tell you the score, overs, run rate and target."`
 - In a break (24 Dec night), the facts' status line names it and when play resumes, and the fixed answer starts with it: `"The next match starts in 18 seconds. India bat first."` before a new game, `"It’s the innings break: innings 2 starts in 8 seconds. Australia are 0/0 after 0.0 overs."` between innings (seconds rounded up). The break is read as `GET /api/matches` reads it (`PRE_MATCH_MS`, `INNINGS_BREAK_MS`); a stopped match has none.
 - Timeout: `"Sorry, I couldn't get an answer in time. Please try again."`; LLM error: `"Sorry, AI answers aren't working right now. Please try again later."` (for a simple question, the fixed answer instead).
 

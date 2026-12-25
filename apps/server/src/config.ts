@@ -26,11 +26,10 @@ export interface Config {
   simulator: { enabled: boolean; intervalMs: number } & Breaks;
   // null means "no LLM configured": AI features use their template fallbacks.
   llm: LlmConfig | null;
-  // AI commentary calls allowed per UTC day (ai/budget.ts); 0 keeps every ball on its template.
+  // One LLM limit for AI commentary, Ask and the chat check together (ai/limiter.ts): calls in
+  // any 60 s, and calls per UTC day. Commentary may use at most 70% of each. 0 means no calls.
+  llmMaxPerMinute: number;
   llmDailyBudget: number;
-  // LLM chat checks allowed per UTC day (chat/llm-moderator.ts), counted apart from commentary;
-  // 0 leaves chat to the word list alone.
-  llmModerationDailyBudget: number;
 }
 
 // Thrown when the environment is invalid. The message names each bad variable
@@ -99,8 +98,9 @@ const envSchema = z
     LLM_PROVIDER: z.enum(['groq', 'gemini']).optional(),
     LLM_MODEL: z.string().optional(),
     LLM_API_KEY: z.string().optional(),
-    LLM_DAILY_BUDGET: z.coerce.number().int().min(0).default(300),
-    LLM_MODERATION_DAILY_BUDGET: z.coerce.number().int().min(0).default(300),
+    // The defaults fit a free quota (Groq: 10 calls a minute, 100 a day per model).
+    LLM_MAX_PER_MINUTE: z.coerce.number().int().min(0).default(8),
+    LLM_DAILY_BUDGET: z.coerce.number().int().min(0).default(100),
   })
   .superRefine((env, ctx) => {
     // The key alone is not enough to call an LLM: we also need to know which one.
@@ -167,7 +167,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       inningsBreakMs: parsed.INNINGS_BREAK_MS,
     },
     llm,
+    llmMaxPerMinute: parsed.LLM_MAX_PER_MINUTE,
     llmDailyBudget: parsed.LLM_DAILY_BUDGET,
-    llmModerationDailyBudget: parsed.LLM_MODERATION_DAILY_BUDGET,
   };
 }

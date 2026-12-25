@@ -1,16 +1,19 @@
 // AI commentary (T-014, FR-AI-01). Every ball is stored with a template line; while someone is
-// watching, this asks the LLM for a livelier line for every ball and swaps it in.
+// watching, this asks the LLM for a livelier line and swaps it in: for every ball while the
+// LLM limit allows it, big moments first when it doesn't.
 //
-// The trade-offs (ARCHITECTURE decision log, row 28):
-// - Every ball (24 Dec; big moments only before): one call per ball, so 24 calls a minute
-//   while anyone watches.
+// The trade-offs (ARCHITECTURE decision log, rows 28 and 36):
+// - Within one LLM limit shared with Ask and the chat check (limiter.ts), of which commentary
+//   may use at most 70%: by default 5 calls a minute and 70 a day, so a free quota can't run
+//   out, and fans' questions always find calls left.
+// - 5 calls a minute can't cover a ball every 2.5 s (24 a minute). When the share can't cover
+//   every ball, only big moments ask (isBigMoment): wickets, fours, sixes and an over's last
+//   ball. The other balls keep their template line without a call. With a limit that covers
+//   every ball, every ball asks.
 // - Only while at least one fan of the match is connected: nobody reads a line written for an
 //   empty room, and the simulator bowls all day.
-// - A daily budget (LLM_DAILY_BUDGET calls, default 300) is the safety net, so a free quota
-//   can't run out: when it is used up, templates only until the next UTC day. At 24 calls a
-//   minute, 300 last about 12.5 minutes of watching.
 // - Fail open, silently: the ball has already been stored and sent with its template line, so
-//   a used-up budget or a slow, failing or misbehaving LLM costs nothing but the AI line, and
+//   a limit reached or a slow, failing or misbehaving LLM costs nothing but the AI line, and
 //   fans are sent nothing else. 3 s at most per call.
 // - Never in the ball's path: onBall is a simulator listener, registered after the ball
 //   broadcast; it starts the call and returns at once, so the tick, the broadcast and the next
@@ -25,13 +28,26 @@ import { errorLabel } from '../log.js';
 import type { Hub } from '../realtime/hub.js';
 import { teamSheet } from '../sim/teams.js';
 import type { BallEvent, BallListener } from '../sim/simulator.js';
-import type { DailyBudget } from './budget.js';
 import { inventsNumbers, predictsAWinner, unknownPlayers } from './grounding.js';
+import type { LlmLimiter } from './limiter.js';
 import { completeInTime, type LlmProvider, type LlmRequest } from './provider.js';
 
 export const COMMENTARY_TIMEOUT_MS = 3000;
 // One line for the ball feed.
 export const MAX_LINE_CHARS = 200;
+
+// The balls worth a call when there aren't calls for every ball: a wicket, a four or a six off
+// the bat, and an over's last ball. overComplete is also true for the ball that ends an innings
+// or the match (engine.ts), so those are big moments too.
+export function isBigMoment({ ball, overComplete }: BallEvent): boolean {
+  return ball.wicket || ball.runs === 4 || ball.runs === 6 || overComplete;
+}
+
+// Can `callsPerMinute` give every ball a line, with a ball every `ballIntervalMs`? At 2.5 s
+// that takes 24 a minute; the default share is 5 (limiter.ts).
+export function coversEveryBall(callsPerMinute: number, ballIntervalMs: number): boolean {
+  return callsPerMinute * ballIntervalMs >= 60_000;
+}
 
 export interface Commentator {
   // The simulator listener: returns at once; the AI line follows later, or never.
@@ -92,18 +108,22 @@ export function createCommentator({
   pool,
   hub,
   provider,
-  budget,
+  limiter,
+  ballIntervalMs,
   teams,
   timeoutMs = COMMENTARY_TIMEOUT_MS,
 }: {
   pool: Pool;
   hub: Pick<Hub, 'fanCount' | 'broadcast'>;
   provider: LlmProvider | null;
-  budget: DailyBudget;
+  limiter: LlmLimiter;
+  // The simulator's interval: with the limiter's share, whether every ball can have a line.
+  ballIntervalMs: number;
   // The match's two teams: the batting side's name, and the line-ups for the player check.
   teams: [string, string];
   timeoutMs?: number;
 }): Commentator {
+  const everyBall = coversEveryBall(limiter.commentaryPerMinute, ballIntervalMs);
   const players = teams.flatMap((team) => {
     const sheet = teamSheet(team);
     return [...sheet.batters, ...sheet.bowlers];
@@ -141,12 +161,14 @@ export function createCommentator({
 
   return {
     onBall(event) {
-      // In this order, so a call is only counted against the budget when it is really made.
+      // In this order, so a call is only taken from the limit when it is really made: an
+      // ordinary ball never uses a call a big moment could have had.
       if (
         provider === null ||
         cancel.signal.aborted ||
         hub.fanCount(event.ball.matchId) === 0 ||
-        !budget.take()
+        (!everyBall && !isBigMoment(event)) ||
+        !limiter.take('commentary')
       ) {
         return;
       }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { teamSheet } from '../sim/teams.js';
 import { ASK_TIMEOUT_MS, createAsker, MAX_ANSWER_CHARS } from './ask.js';
 import type { MatchFacts, Situation } from './facts.js';
+import { createLlmLimiter, type LlmLimiter } from './limiter.js';
 import { LlmError, type LlmProvider, type LlmRequest } from './provider.js';
 
 const players = [...teamSheet('India').batters, ...teamSheet('Australia').batters];
@@ -48,8 +49,13 @@ function llmAnswering(answer: string): { provider: LlmProvider; requests: LlmReq
   };
 }
 
-function askerWith(provider: LlmProvider | null, facts: MatchFacts | null = factsWith()) {
-  return createAsker({ loadFacts: () => Promise.resolve(facts), provider });
+// The default limit is never reached in these tests.
+function askerWith(
+  provider: LlmProvider | null,
+  facts: MatchFacts | null = factsWith(),
+  limiter: LlmLimiter = createLlmLimiter({ perMinute: 100, perDay: 100 }),
+) {
+  return createAsker({ loadFacts: () => Promise.resolve(facts), provider, limiter });
 }
 
 afterEach(() => {
@@ -160,6 +166,38 @@ describe('Ask with an LLM', () => {
     const answer = await askerWith(provider).ask('demo', 'Who has bowled best?');
 
     expect(answer).toBe("Sorry, AI answers aren't working right now. Please try again later.");
+  });
+
+  it('answers from the facts, without the LLM, while the shared limit says no (here: paused after a 429)', async () => {
+    const { provider, requests } = llmAnswering('L. Brockway made 20.');
+    const limiter = createLlmLimiter({ perMinute: 8, perDay: 100 });
+    limiter.backOff();
+    const asker = askerWith(provider, factsWith(), limiter);
+
+    expect(await asker.ask('demo', 'What is the run rate?')).toBe(
+      'Australia are 34/2 after 3.4 overs. The run rate is 9.27.',
+    );
+    expect(await asker.ask('demo', 'Who has bowled best?')).toBe(
+      "AI answers aren't available right now. I can still tell you the score, overs, run rate and target.",
+    );
+    expect(requests).toEqual([]);
+  });
+
+  it('keeps its reserve: after commentary has used its share of the minute, a question still reaches the LLM', async () => {
+    const { provider, requests } = llmAnswering('L. Brockway made 20 runs off 12 balls.');
+    const limiter = createLlmLimiter({ perMinute: 8, perDay: 100 });
+    for (let i = 0; i < 5; i += 1) {
+      expect(limiter.take('commentary')).toBe(true);
+    }
+    expect(limiter.take('commentary')).toBe(false);
+
+    const answer = await askerWith(provider, factsWith(), limiter).ask(
+      'demo',
+      'How did Brockway bat?',
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(answer).toBe('L. Brockway made 20 runs off 12 balls.');
   });
 
   it('cuts an answer that is too long', async () => {

@@ -4,7 +4,8 @@
 //    question about a player who is not in this match. They cost nothing and can't be talked
 //    out of by a clever prompt.
 // 2. Without an LLM (no LLM_API_KEY), simple questions (score, overs, run rate, target) get a
-//    fixed template answer from the facts; anything else is told AI is unavailable.
+//    fixed template answer from the facts; anything else is told AI is unavailable. The same
+//    when the shared LLM limit (limiter.ts) has no call left, or is paused after a 429.
 // 3. With an LLM: the facts and the rules go in the system prompt, the question alone in the
 //    user message. The answer is checked before it goes out: a number that isn't in the facts
 //    (FR-AI-02: never invent a number), a winner predicted, or a player not in the match, and
@@ -19,6 +20,7 @@ import {
   predictsAWinner,
   unknownPlayers,
 } from './grounding.js';
+import type { LlmLimiter } from './limiter.js';
 import { completeInTime, type LlmProvider, type LlmRequest } from './provider.js';
 
 // FR-AI-04 and API_SPEC: after 8 s, answer with the fallback.
@@ -134,10 +136,13 @@ function tidy(answer: string): string {
 export function createAsker({
   loadFacts,
   provider,
+  limiter,
   timeoutMs = ASK_TIMEOUT_MS,
 }: {
   loadFacts: (matchId: string) => Promise<MatchFacts | null>;
   provider: LlmProvider | null;
+  // Shared with commentary and the chat check; commentary can't take Ask's calls (limiter.ts).
+  limiter: LlmLimiter;
   timeoutMs?: number;
 }): Asker {
   async function answerWithLlm(
@@ -182,7 +187,8 @@ export function createAsker({
         const [teamA, teamB] = facts.teams;
         return `${absent.join(' and ')} ${absent.length === 1 ? 'is' : 'are'} not playing in this match (${teamA} v ${teamB}), so I have no facts about them.`;
       }
-      if (provider === null) {
+      // Taken only now: the two refusals above cost no call.
+      if (provider === null || !limiter.take('ask')) {
         return simpleAnswer(question, facts) ?? AI_UNAVAILABLE;
       }
       return answerWithLlm(provider, facts, question);

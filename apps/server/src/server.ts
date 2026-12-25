@@ -2,8 +2,8 @@ import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { createAsker } from './ai/ask.js';
-import { createDailyBudget } from './ai/budget.js';
 import { createCommentator } from './ai/commentary.js';
+import { backOffOn429, createLlmLimiter, type LlmLimiter } from './ai/limiter.js';
 import { loadFacts } from './ai/facts.js';
 import { createProvider, type LlmProvider } from './ai/provider.js';
 import { createApp } from './app.js';
@@ -51,25 +51,27 @@ export interface ServerOptions {
   moderator?: Moderator;
 }
 
-// The word list, then, when an LLM is configured, the LLM check (chat/llm-moderator.ts) with
-// its own daily budget. Without an LLM, the word list alone.
-function defaultModerator(llm: LlmProvider | null, config: Config): Moderator {
+// The word list, then, when an LLM is configured, the LLM check (chat/llm-moderator.ts) within
+// the shared LLM limit. Without an LLM, the word list alone.
+function defaultModerator(llm: LlmProvider | null, limiter: LlmLimiter): Moderator {
   if (llm === null) {
     return createModerator();
   }
-  const budget = createDailyBudget({ limit: config.llmModerationDailyBudget });
-  return createModerator({ llm: createLlmModerator({ provider: llm, budget }) });
+  return createModerator({ llm: createLlmModerator({ provider: llm, limiter }) });
 }
 
 // Starts one HTTP server that serves both Express routes and the WebSocket upgrade
 // at /ws on the same port.
-export function startServer(
-  config: Config,
-  {
-    llm = createProvider(config.llm),
-    moderator = defaultModerator(llm, config),
-  }: ServerOptions = {},
-): Promise<RunningServer> {
+export function startServer(config: Config, options: ServerOptions = {}): Promise<RunningServer> {
+  // One LLM limit for AI commentary, Ask and the chat check (ai/limiter.ts), and one provider
+  // for all three, so a 429 that any of them gets pauses them all for 60 s.
+  const limiter = createLlmLimiter({
+    perMinute: config.llmMaxPerMinute,
+    perDay: config.llmDailyBudget,
+  });
+  const provider = options.llm === undefined ? createProvider(config.llm) : options.llm;
+  const llm = provider === null ? null : backOffOn429(provider, limiter);
+  const moderator = options.moderator ?? defaultModerator(llm, limiter);
   // The pool connects lazily: no database connection is made until the first query.
   const pool = createPool(config.databaseUrl);
   // Before the app: chat broadcasts through it. Its heartbeat starts only once we listen.
@@ -77,6 +79,7 @@ export function startServer(
   const asker = createAsker({
     loadFacts: (matchId) => loadFacts(pool, matchId, config.simulator),
     provider: llm,
+    limiter,
   });
   const app = createApp({ config, pool, hub, moderator, asker });
   const httpServer = createServer(app);
@@ -96,13 +99,15 @@ export function startServer(
       })
     : null;
 
-  // AI commentary (T-014): for every ball while fans are watching, an AI line replaces the
-  // ball's template line later, within the daily budget. Its listener returns at once.
+  // AI commentary (T-014): while fans are watching, an AI line replaces a ball's template line
+  // later, within the shared limit: every ball if it allows, else big moments only. Its
+  // listener returns at once.
   const commentator = createCommentator({
     pool,
     hub,
     provider: llm,
-    budget: createDailyBudget({ limit: config.llmDailyBudget }),
+    limiter,
+    ballIntervalMs: config.simulator.intervalMs,
     teams: [DEMO_MATCH.teamA, DEMO_MATCH.teamB],
   });
 

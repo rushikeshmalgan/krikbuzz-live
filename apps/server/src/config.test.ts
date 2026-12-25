@@ -43,8 +43,8 @@ describe('loadConfig', () => {
       authRateLimitMax: 120,
       simulator: { enabled: true, intervalMs: 2500, preMatchMs: 20_000, inningsBreakMs: 10_000 },
       llm: null,
-      llmDailyBudget: 300,
-      llmModerationDailyBudget: 300,
+      llmMaxPerMinute: 8,
+      llmDailyBudget: 100,
     });
   });
 
@@ -104,8 +104,9 @@ describe('loadConfig', () => {
     ['LLM_DAILY_BUDGET', '-1'],
     ['LLM_DAILY_BUDGET', 'ten'],
     ['LLM_DAILY_BUDGET', '2.5'],
-    ['LLM_MODERATION_DAILY_BUDGET', '-1'],
-    ['LLM_MODERATION_DAILY_BUDGET', 'ten'],
+    ['LLM_MAX_PER_MINUTE', '-1'],
+    ['LLM_MAX_PER_MINUTE', 'ten'],
+    ['LLM_MAX_PER_MINUTE', '2.5'],
   ])('rejects an invalid %s (%s)', (name, value) => {
     expect(configErrorFor(withEnv({ [name]: value }))).toContain(name);
   });
@@ -141,23 +142,18 @@ describe('LLM settings', () => {
     expect(message).toContain('LLM_MODEL');
   });
 
-  it('reads LLM_DAILY_BUDGET (AI commentary calls per day); the default is 300', () => {
-    expect(loadConfig(validEnv).llmDailyBudget).toBe(300);
+  it('reads LLM_DAILY_BUDGET (all LLM calls per UTC day, shared); the default is 100, a free quota', () => {
+    expect(loadConfig(validEnv).llmDailyBudget).toBe(100);
     expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '50' })).llmDailyBudget).toBe(50);
-    // 0 keeps every ball on its template line, even with a key.
+    // 0: no LLM call at all, even with a key.
     expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '0' })).llmDailyBudget).toBe(0);
   });
 
-  it('reads LLM_MODERATION_DAILY_BUDGET (LLM chat checks per day) apart from commentary; the default is 300', () => {
-    expect(loadConfig(validEnv).llmModerationDailyBudget).toBe(300);
-    const config = loadConfig(
-      withEnv({ LLM_MODERATION_DAILY_BUDGET: '40', LLM_DAILY_BUDGET: '7' }),
-    );
-    expect([config.llmModerationDailyBudget, config.llmDailyBudget]).toEqual([40, 7]);
-    // 0: the word list alone decides, even with a key.
-    expect(loadConfig(withEnv({ LLM_MODERATION_DAILY_BUDGET: '0' })).llmModerationDailyBudget).toBe(
-      0,
-    );
+  it('reads LLM_MAX_PER_MINUTE (all LLM calls in any 60 s, shared); the default is 8, under a free 10', () => {
+    expect(loadConfig(validEnv).llmMaxPerMinute).toBe(8);
+    const config = loadConfig(withEnv({ LLM_MAX_PER_MINUTE: '30', LLM_DAILY_BUDGET: '7' }));
+    expect([config.llmMaxPerMinute, config.llmDailyBudget]).toEqual([30, 7]);
+    expect(loadConfig(withEnv({ LLM_MAX_PER_MINUTE: '0' })).llmMaxPerMinute).toBe(0);
   });
 });
 

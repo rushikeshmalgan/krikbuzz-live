@@ -4,7 +4,7 @@
 // limit, 404 and the 200 shape.
 // Without TEST_DATABASE_URL these tests are reported as skipped.
 import type { Pool } from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signAccessToken } from '../auth/tokens.js';
 import { loadConfig } from '../config.js';
 import { runMigrations } from '../db/migrate.js';
@@ -13,7 +13,7 @@ import { startServer, type RunningServer } from '../server.js';
 import { createSimulator } from '../sim/simulator.js';
 import { TEST_ENV } from '../testing/env.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
-import { AI_FAILED } from './ask.js';
+import { AI_FAILED, AI_UNAVAILABLE } from './ask.js';
 import { LlmError, type LlmProvider } from './provider.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -158,6 +158,64 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       const reply = await ask(fan, { question: 'How are India doing?' });
 
       expect(reply).toMatchObject({ status: 200, body: { answer: AI_FAILED } });
+    });
+
+    // POST /api/matches/demo/chat: the chat check runs before the message is stored (201).
+    async function chat(token: string, text: string): Promise<number> {
+      const response = await fetch(`http://127.0.0.1:${server?.port}/api/matches/demo/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text }),
+      });
+      return response.status;
+    }
+
+    it('shares one LLM limit across the server (LLM_MAX_PER_MINUTE=1): a chat check takes it, so Ask answers from the facts', async () => {
+      let calls = 0;
+      server = await startServer(
+        { ...config, llmMaxPerMinute: 1 },
+        {
+          llm: {
+            complete: () => {
+              calls += 1;
+              return Promise.resolve('ALLOW');
+            },
+          },
+        },
+      );
+
+      expect(await chat(fan, 'What a game')).toBe(201);
+      const reply = await ask(fan, { question: 'How are India doing?' });
+
+      expect(calls).toBe(1);
+      expect(reply).toMatchObject({ status: 200, body: { answer: AI_UNAVAILABLE } });
+    });
+
+    it('pauses every LLM feature for 60 s after a 429: after Ask gets one, a chat message gets the word list alone', async () => {
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      let calls = 0;
+      // The first call gets a 429; any later one would block the message.
+      await start({
+        complete: () => {
+          calls += 1;
+          return calls === 1
+            ? Promise.reject(new LlmError('HTTP_429', 'The LLM answered HTTP 429'))
+            : Promise.resolve('BLOCK');
+        },
+      });
+
+      const reply = await ask(fan, { question: 'How are India doing?' });
+      const chatStatus = await chat(fan, 'What a game');
+
+      expect(reply).toMatchObject({ status: 200, body: { answer: AI_FAILED } });
+      expect(chatStatus).toBe(201);
+      expect(calls).toBe(1);
+      expect(warnings.mock.calls.map((call) => String(call[0]))).toEqual([
+        'LLM rate limit (LlmError HTTP_429): no LLM calls for 60 s',
+      ]);
+      warnings.mockRestore();
+      errors.mockRestore();
     });
 
     it('answers 401 without a token, whatever the body', async () => {
