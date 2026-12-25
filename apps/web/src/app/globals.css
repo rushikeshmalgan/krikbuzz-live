@@ -766,16 +766,60 @@ button:disabled {
   outline-offset: var(--rule-width);
 }
 
-/* Leave space for the wider Paused and Sign out labels. */
-@media (max-width: 410px) {
-  header .account-button span {
-    display: none;
+/* The live header keeps one row from 360 px up, even with its widest content: Paused,
+   "999 watching" and Sign out (measured 25 Dec; it overflowed by up to 68 px before, and by
+   16 px in the 480 px desktop column). Here the account button leaves out the initial (the tab
+   headings keep it); phones show the pill's dot alone (the word stays for screen readers, and
+   paused play also shows "Match paused"); the brand mark goes below 400 px. Only the viewer
+   count may shrink: on a narrower screen it ends in an ellipsis instead of pushing the page
+   sideways. */
+header {
+  gap: var(--space-md); /* the slanted wordmark never touches the pill */
+}
+
+header h1,
+header .pill,
+header .theme-toggle,
+header .account-button {
+  flex-shrink: 0;
+}
+
+header .live-actions {
+  min-width: 0;
+}
+
+header .watching {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+header .account-button span {
+  display: none;
+}
+
+@media (max-width: 470px) {
+  header .pill {
+    padding-inline: var(--space-md);
+  }
+
+  /* As .sr-only: hidden from view, still read. */
+  header .pill-label {
+    position: absolute;
+    width: var(--accessible-size);
+    height: var(--accessible-size);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
-@media (max-width: 370px) {
+@media (max-width: 400px) {
   header h1 svg {
     display: none;
+  }
+
+  header .watching {
+    min-width: 0;
   }
 }
 

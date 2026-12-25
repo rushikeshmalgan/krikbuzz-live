@@ -273,7 +273,8 @@ export default function HomePage() {
           <div className="live-actions">
             {match && !error && banner !== reconnecting && (
               <span className={stopped ? 'pill paused' : 'pill'}>
-                {stopped ? 'Paused' : 'Live'}
+                {/* Its own element so phones can show the dot alone (globals.css). */}
+                <span className="pill-label">{stopped ? 'Paused' : 'Live'}</span>
               </span>
             )}
             {match && !error && banner !== reconnecting && feed.viewers !== null && (

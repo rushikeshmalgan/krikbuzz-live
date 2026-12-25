@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The ball from the header's brand mark (icons.tsx), in the light theme's colours. Next.js
+       serves this file as the page icon, so browsers stop asking for a missing /favicon.ico. -->
+  <circle cx="16" cy="16" r="15" fill="#b51e35" />
+  <g fill="none" stroke="#fffdf8" transform="rotate(34 16 16)">
+    <path d="M16 1v30" stroke-width="2" />
+    <path d="M13 2.2v27.6m6-27.6v27.6" stroke-width="1.2" stroke-dasharray="2.3 1.7" />
+  </g>
+</svg>

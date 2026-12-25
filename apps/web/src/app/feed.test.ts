@@ -41,7 +41,7 @@ function ball(seq: number): Ball {
   };
 }
 
-async function start() {
+async function start({ viewers = 4 }: { viewers?: number } = {}) {
   vi.useFakeTimers();
   vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test');
   vi.stubEnv('NEXT_PUBLIC_WS_URL', 'wss://api.test/ws');
@@ -56,7 +56,7 @@ async function start() {
         teamB: 'Australia',
         status: 'live',
         lastSeq: 1,
-        viewers: 4,
+        viewers,
       };
       return Response.json([match]);
     }
@@ -211,6 +211,16 @@ it('shows the server viewer count, hides it after a drop, and ignores old socket
   expect(state().viewers).toBeNull();
   sockets[1]!.emit({ type: 'viewers', matchId: 'demo', count: 51 });
   expect(state().viewers).toBe(51);
+  stop();
+});
+// GET /api/matches counts open sockets, and this page's own isn't open yet. Alone on the page,
+// a fan saw "0 watching" until the server's first viewers message: up to 2 s after a reload,
+// when the old page's leave had just started a throttle window (viewers.ts). 25 Dec.
+it('counts this page from the start: a REST count of 0 shows as 1', async () => {
+  const { state, stop } = await start({ viewers: 0 });
+  expect(state().viewers).toBe(1);
+  sockets[0]!.emit({ type: 'viewers', matchId: 'demo', count: 1 });
+  expect(state().viewers).toBe(1);
   stop();
 });
 it('attaches over results to the closing ball cycle', async () => {

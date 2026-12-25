@@ -227,7 +227,10 @@ export function subscribe(onChange: (state: FeedState) => void) {
       update({
         match,
         balls: appendBalls([], balls),
-        viewers: Number.isSafeInteger(match.viewers) ? (match.viewers ?? null) : null,
+        // The server counts open sockets, and this page's opens next (connect() below). So a
+        // fan alone on the page would read "0 watching" until the first viewers message, up to
+        // 2 s away after a reload (the server throttles it). This page makes it at least 1.
+        viewers: Number.isSafeInteger(match.viewers) ? Math.max(match.viewers ?? 0, 1) : null,
       });
       connect();
     } catch {
