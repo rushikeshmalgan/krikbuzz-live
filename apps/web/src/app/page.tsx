@@ -3,6 +3,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { useAccount } from './account';
 import { AuthSheet } from './auth-sheet';
+import { chipKind } from './ball-chip';
 import { breakNotice } from './break-notice';
 import { Chat, useChatCooldown } from './chat';
 import { initialFeed, reconnecting, subscribe } from './feed';
@@ -170,8 +171,16 @@ function Digits({ before, value }: { before: string | null; value: string }) {
   ));
 }
 
+// The newest ball when a list first showed: later balls animate in, earlier ones stay still,
+// so opening the tab or loading the page doesn't replay the whole over.
+function useShownFrom(balls: Ball[]) {
+  const [seq] = useState(() => balls.at(-1)?.seq ?? 0);
+  return seq;
+}
+
 function Over({ balls }: { balls: Ball[] }) {
   const { deliveries, empty, runs } = thisOver(balls);
+  const shownFrom = useShownFrom(balls);
   return (
     <section className="over" aria-labelledby="over-title">
       <div className="over-heading">
@@ -184,6 +193,8 @@ function Over({ balls }: { balls: Ball[] }) {
         {deliveries.map((ball) => (
           <li
             key={ball.seq}
+            className={ball.seq > shownFrom ? 'arrived' : undefined}
+            data-kind={chipKind(ball)}
             data-event={highlight(ball)}
             data-extra={ball.extraType}
             data-legal={ball.legal}

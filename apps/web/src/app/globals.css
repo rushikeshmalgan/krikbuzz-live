@@ -85,7 +85,8 @@
   --live-dot: 6px;
   --ball: clamp(32px, 9vw, 36px);
   --ball-compact: min(8vw, 34px);
-  --extra-height: 24px;
+  --chip-ring: 1.5px;
+  --radius-stumps: 8px;
   --position-width: 52px;
   --nav-icon: 22px;
   --theme-icon: 20px;
@@ -116,6 +117,7 @@
   --moment-duration: 900ms;
   --flash-opacity: 0.28;
   --flash-opacity-six: 0.42;
+  --pop-duration: 340ms;
 
   /* Flags */
   --flag-white: #fff;
@@ -460,10 +462,11 @@ header h1 svg {
   gap: var(--space-1);
 }
 
-.strip:has(li:nth-child(8)) li:not([data-legal='false']) {
+.strip:has(li:nth-child(8)) li:not([data-kind='extra']) {
   width: var(--ball-compact);
 }
 
+/* One chip per delivery: a plain figure for 1-3 and byes; ball-chip.ts names the rest. */
 .strip li {
   display: grid;
   place-items: center;
@@ -471,7 +474,7 @@ header h1 svg {
   aspect-ratio: 1;
   border-radius: var(--radius-round);
   font-size: var(--size-md);
-  background: var(--tint);
+  font-weight: var(--weight-regular);
 }
 
 .strip [data-extra='bye'],
@@ -479,26 +482,47 @@ header h1 svg {
   font-size: var(--size-sm);
 }
 
-.strip [data-legal='false'] {
-  aspect-ratio: auto;
-  height: var(--extra-height);
+/* A dot ball is an empty ring. Its 0 stays in the text for screen readers. */
+.strip [data-kind='dot'] {
+  border: var(--chip-ring) solid var(--muted);
+  color: var(--clear);
+}
+
+.strip [data-kind='four'] {
+  border: var(--chip-ring) solid var(--accent);
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}
+
+.strip [data-kind='six'],
+.strip [data-kind='wicket'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--weight-semibold);
+}
+
+/* A wicket is square, like the stumps, so it never reads as a six. */
+.strip [data-kind='wicket'] {
+  background: var(--wicket);
+  border-radius: var(--radius-stumps);
+}
+
+/* Wides and no-balls: a small label between the balls. */
+.strip [data-kind='extra'] {
   width: auto;
+  aspect-ratio: auto;
   padding-inline: var(--space-1);
-  font-size: var(--size-sm);
+  color: var(--muted);
+  font-size: var(--size-xs);
+  text-transform: lowercase;
+}
+
+.strip [data-kind='extra'][data-event] {
+  color: var(--accent);
 }
 
 .strip .unbowled {
-  background: var(--clear);
-  border: var(--rule-width) solid var(--faint);
-}
-
-.strip [data-event] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.strip [data-event='WICKET'] {
-  background: var(--wicket);
+  border: var(--rule-width) dashed var(--faint);
 }
 
 /* Commentary: whitespace between lines, no dividers. */
@@ -1255,6 +1279,25 @@ body:has(.chat-view) {
     100% {
       opacity: 0;
       clip-path: inset(0);
+    }
+  }
+}
+
+/* Over strip: a new ball pops into its slot. */
+@media (prefers-reduced-motion: no-preference) {
+  .strip .arrived {
+    animation: chip-pop var(--pop-duration) var(--ease-out);
+  }
+
+  @keyframes chip-pop {
+    from {
+      transform: scale(0.3);
+      opacity: 0;
+    }
+
+    60% {
+      transform: scale(1.12);
+      opacity: 1;
     }
   }
 }
