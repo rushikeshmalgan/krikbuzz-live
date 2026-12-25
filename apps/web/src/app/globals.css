@@ -467,6 +467,49 @@ header h1 svg {
   font-size: var(--size-caption);
 }
 
+/* Admin bar (admins only): one row under the score; the notice wraps below on narrow screens.
+   An empty notice takes no room, but stays in the page so a screen reader hears its first words. */
+.admin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md) var(--space-lg);
+  background-color: var(--surface);
+  border-bottom: var(--rule);
+  padding: var(--space-lg) var(--gutter);
+}
+
+.admin-bar h2 {
+  font-size: var(--size-over-title);
+  font-weight: var(--weight-semibold);
+}
+
+.admin-actions {
+  display: flex;
+  gap: var(--space-sm);
+}
+
+.admin-actions button {
+  margin: 0;
+}
+
+/* The look of button:disabled, for buttons that keep their focus (admin-bar.tsx). */
+.admin-actions button[aria-disabled='true'] {
+  cursor: default;
+  color: var(--muted-action);
+  background: var(--raised);
+}
+
+.admin-notice {
+  flex: 1 1 auto;
+  font-size: var(--size-caption);
+  color: var(--secondary);
+}
+
+.admin-notice[data-error] {
+  color: var(--wicket);
+}
+
 .strip {
   display: flex;
   flex-wrap: wrap;

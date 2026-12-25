@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useAccount } from './account';
+import { isAdmin } from './admin';
+import { AdminBar } from './admin-bar';
 import { Ask, useAsk } from './ask';
 import { AuthSheet } from './auth-sheet';
 import { breakNotice } from './break-notice';
@@ -350,6 +352,8 @@ export default function HomePage() {
           <>
             <Score match={match} balls={balls} compact={!live} />
             {live && <Announcer match={match} balls={balls} />}
+            {/* Hidden for fans; the server still checks the role on every call. */}
+            {live && session && isAdmin(session) && <AdminBar session={session} match={match} />}
             {live ? (
               balls.length > 0 && (
                 <>

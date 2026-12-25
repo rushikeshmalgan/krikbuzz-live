@@ -10,7 +10,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 ## 2. Goals and non-goals
 **Goals (scored, brief points):** auth and roles (10), live feed and data model (12), realtime fan-out to 50 clients within 1 s with reconnect replay (20), predictions and leaderboard (15), rate-limited moderated chat (10), grounded AI (18), engineering: contract tests, unit tests, docs, commits, UX (15). Bonus up to +30, total capped at 100. **Mandatory items count only if they work on the live link**, which must work in incognito, without the author, until 31 Jan 2027.
 
-**Non-goals:** real cricket data feeds, payments, native apps, multiple real matches, admin UI beyond the simulate endpoint.
+**Non-goals:** real cricket data feeds, payments, native apps, multiple real matches, admin UI beyond a small Start / Stop / Reset bar on the Live tab (added 25 Dec).
 
 ## 3. Users
 | User | Wants |

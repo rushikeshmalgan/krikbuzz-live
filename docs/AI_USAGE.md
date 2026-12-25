@@ -39,9 +39,9 @@ How I used AI tools to build Krikbuzz Live, day by day. The brief allows any AI 
 
 ### 25 Dec (Fri)
 _Facts recorded by Claude Code from its own checks; reword them in your own voice._
-- Built by Claude Code, test-first: one shared LLM limit for commentary, Ask and the chat check; AI commentary in batches of 3 to 5 balls per call; balls kept 24 hours instead of 2 cycles, with a paced reconnect replay that says `"gap": true` when older balls are gone; a contract suite of 30 tests for the brief's 11 interfaces; an accessibility pass; voice Ask (the bonus).
+- Built by Claude Code, test-first: one shared LLM limit for commentary, Ask and the chat check; AI commentary in batches of 3 to 5 balls per call; balls kept 24 hours instead of 2 cycles, with a paced reconnect replay that says `"gap": true` when older balls are gone; a contract suite of 30 tests for the brief's 11 interfaces; an accessibility pass; voice Ask (the bonus); later that night, the admin bar (Start, Stop, Reset).
 - Each change was also checked by planting faults in the code and confirming a test caught every one: batching 13 of 13, retention 9 of 9, contract suite 23 of 23.
-- The accessibility pass and voice Ask were checked in headless Chrome against a local server, with the microphone simulated. That check found one bug, fixed before the commit: the "Microphone blocked" message disappeared at once.
+- The accessibility pass and voice Ask were checked in headless Chrome against a local server, with the microphone simulated. That check found one bug, fixed before the commit: the "Microphone blocked" message disappeared at once. The admin bar was checked the same way (21 checks), with the confirm dialogs answered by the script.
 - Live after the night's first deploy: smoke test 7 of 7; 50 clients got every ball once and in order, at most 313 ms. Live AI check: the live server answered as it does without an LLM (every ball kept its template line; open Ask questions were told AI answers aren't available), while the exact Ask answers, the refusal to predict a winner and chat moderation worked without it.
 
 ## What I'd tell a reviewer
