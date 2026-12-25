@@ -105,8 +105,8 @@ An illegal first delivery (wide or no-ball) makes `deliveriesInOver` 1, so it lo
 **Breaks (24 Dec, no schema change):** `matches.status` stays `live` or `stopped`. A break is read from what is already stored (`src/sim/breaks.ts`, `breakAt`). A complete state at `over` 1 with `deliveriesInOver` 0 can only have been written by the ball that ended the previous innings: in innings 1 by a cycle's result (the pre-match break), in innings 2 by innings 1's last ball (the innings break). `'{}'` (seed, reset) is no break. The break ends at that last ball's `created_at` plus `PRE_MATCH_MS` or `INNINGS_BREAK_MS`. The last ball is read with the match: `(SELECT created_at FROM balls WHERE balls.match_id = matches.id AND balls.seq = matches.last_seq)`, by the primary key, in `GET /api/matches`, the simulate response and the simulator's locked read.
 
 ## Key queries
-- Feed (REST, brief: every ball after `since` in one response): `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq` with **no LIMIT** (uses the primary key). Retention keeps this to at most about two cycles of balls.
-- WebSocket replay (internal paging): the same query with `LIMIT 500`, repeated with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, both naturally start at the oldest retained ball (gaps from retention are historical and allowed).
+- Feed (REST, brief: every ball after `since` in one response): `SELECT ... FROM balls WHERE match_id=$1 AND seq > $2 ORDER BY seq` with **no LIMIT** (uses the primary key). With 24 hours kept (25 Dec), `since=0` is about 34,560 balls, about 12 MB; the web app asks only for its last 200 balls.
+- WebSocket replay (internal paging): the same query with `LIMIT 500`, repeated with the last returned seq until fewer than 500 rows come back. If `since` is older than the oldest retained ball, both naturally start at the oldest retained ball (gaps from retention are historical and allowed); the replay says so with `"gap": true` in `replay_done`, and pauses while more than 64 KiB wait on the fan's socket.
 - Is an over open for predictions: read `cycle, state` from `matches` under `FOR SHARE` (see "Prediction insert"). The lock is decided from `matches.state`, **not** by searching `balls`.
 - Leaderboard (all cycles: points accumulate across match loops; `leaderboard.ts`): `SELECT u.id, u.name, SUM(p.points), COUNT(*), COUNT(*) FILTER (WHERE p.points = 10) AS exact, COUNT(*) FILTER (WHERE p.points = 3) AS close FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id=$1 AND p.points IS NOT NULL GROUP BY u.id, u.name ORDER BY SUM(p.points) DESC, u.name, u.id LIMIT 50`. Shared ranks (1, 2, 2, 4) are worked out in code (`withRanks`, a pure function). `points IS NOT NULL` leaves out unscored and void predictions.
 - Chat message (one statement, `chat/queries.ts`): `WITH inserted AS (INSERT INTO chat_messages (match_id, user_id, text) SELECT id, $2, $3 FROM matches WHERE id = $1 RETURNING id, user_id, text, created_at) SELECT inserted.*, users.name FROM inserted JOIN users ON users.id = inserted.user_id`. No row back means no such match (404); the sender's name comes in the same round trip. A deleted user's token fails the `user_id` foreign key (23503), answered as 401.
@@ -129,7 +129,9 @@ WITH moved AS (
   RETURNING ...
 ), retained AS (
   -- 3. Retention (below), only if this ball ends the cycle ($20) and was stored.
-  DELETE FROM balls WHERE $20 AND match_id = $1 AND cycle < $3 AND EXISTS (SELECT 1 FROM moved)
+  DELETE FROM balls WHERE $20 AND match_id = $1 AND EXISTS (SELECT 1 FROM moved)
+    AND seq < (SELECT seq FROM balls WHERE match_id = $1
+                 AND created_at >= $19::timestamptz - interval '24 hours' ORDER BY seq LIMIT 1)
 )
 SELECT * FROM stored;
 ```
@@ -224,6 +226,6 @@ COMMIT;
 A prediction can therefore never succeed after the first ball of its over. Share locks don't conflict with each other, so many predictions can run at the same time.
 
 ## Retention
-At the start of each new cycle (in the statement that stores the cycle's last ball, and in `/simulate reset`): `DELETE FROM balls WHERE match_id=$1 AND cycle < $current - 1`. A ball every 2.5 s is about 35,000 rows a day, so this keeps the database far under Supabase's free 500 MB.
+Keep 24 hours of balls (25 Dec; the current and previous cycle before). When a cycle ends, the statement that stores its last ball deletes every ball before the first one bowled within 24 hours of it, by seq through the primary key (seq and `created_at` rise together, so the read stops at the first young ball, about one cycle in: 0.4 ms with 24 hours of balls). `/simulate reset` deletes `created_at < now() - interval '24 hours'`. A ball every 2.5 s is 34,560 rows a day: 34,560 balls take 7.3 MiB of table and indexes, and `since=0` returns about 12 MB in about 0.4 s of query and JSON (measured on the local test database, 25 Dec), far under Supabase's free 500 MB.
 
-Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed. Sequence numbers are never reset or reused, so deleted seqs simply leave a historical gap before the oldest retained ball.
+Retention runs only when a cycle ends. A replay reaching back 24 hours can lose balls it has not sent yet; it then reports `"gap": true` in `replay_done` (as when `since` is older than the oldest ball kept), and the client reloads. No extra locking is needed. Sequence numbers are never reset or reused, so deleted seqs simply leave a historical gap before the oldest retained ball.

@@ -324,7 +324,25 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         ]);
       });
 
-      it('reset also applies retention: balls older than the previous cycle are deleted', async () => {
+      // Retention keeps 24 hours of balls (25 Dec; the current and previous cycle before).
+      it('reset also applies retention: balls bowled more than 24 hours ago are deleted', async () => {
+        await bowl([dot]); // cycle 1
+        await pool.query(
+          "UPDATE balls SET created_at = created_at - interval '25 hours' WHERE cycle = 1",
+        );
+        await call('POST', '/api/matches/demo/simulate', {
+          token: admin,
+          body: { action: 'reset' },
+        });
+        await bowl([dot]); // cycle 2
+
+        const { rows } = await pool.query<{ cycle: number }>(
+          'SELECT DISTINCT cycle FROM balls ORDER BY cycle',
+        );
+        expect(rows).toEqual([{ cycle: 2 }]);
+      });
+
+      it('reset keeps the balls of the last 24 hours, whatever their cycle', async () => {
         await bowl([dot]); // cycle 1
         await call('POST', '/api/matches/demo/simulate', {
           token: admin,
@@ -339,7 +357,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         const { rows } = await pool.query<{ cycle: number }>(
           'SELECT DISTINCT cycle FROM balls ORDER BY cycle',
         );
-        expect(rows).toEqual([{ cycle: 2 }]);
+        expect(rows).toEqual([{ cycle: 1 }, { cycle: 2 }]);
       });
 
       it('answers 404 NOT_FOUND for an unknown match', async () => {

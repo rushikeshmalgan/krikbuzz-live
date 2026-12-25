@@ -40,9 +40,15 @@ export function recoveredBanner(count: number) {
   return `Back online · Caught up on ${count} deliver${count === 1 ? 'y' : 'ies'}`;
 }
 
+// The balls the page loads: the latest RECENT_BALLS up to the match's lastSeq, more than a whole
+// cycle (a 5-over match bowls about 70 to 90 deliveries). Not since=0: since 25 Dec the server
+// keeps 24 hours of balls, about 34,560 or 12 MB.
+export const RECENT_BALLS = 200;
+
 type Frame =
   | ({ type: 'ball' } & Ball)
-  | { type: 'replay_done'; count: number }
+  // gap (25 Dec): retention deleted balls this page missed, so its list has a hole.
+  | { type: 'replay_done'; count: number; gap?: boolean }
   | { type: 'commentary'; seq: number; text: string; source: 'ai' }
   | ({ type: 'chat' } & ChatMessage)
   | ({ type: 'over_scored' } & Omit<ScoredOver, 'cycle'>)
@@ -50,12 +56,17 @@ type Frame =
   | { type: 'match_status'; status: Match['status']; resumesAt: string | null }
   | { type: 'viewers'; matchId: string; count: number };
 
-async function initialDeliveries(signal: AbortSignal) {
-  const { balls } = await api<{ balls: Ball[] }>('/api/matches/demo/balls?since=0', {
+// The match, then its latest balls: the second request needs the first one's lastSeq.
+async function snapshot(signal: AbortSignal) {
+  const matches = await api<Match[]>('/api/matches', { signal });
+  const match = Array.isArray(matches) ? matches.find((item) => item.id === 'demo') : undefined;
+  if (!match) throw new Error('Match unavailable');
+  const since = Number.isSafeInteger(match.lastSeq) ? Math.max(0, match.lastSeq - RECENT_BALLS) : 0;
+  const { balls } = await api<{ balls: Ball[] }>(`/api/matches/demo/balls?since=${since}`, {
     signal,
   });
   if (!Array.isArray(balls)) throw new Error('Invalid ball feed');
-  return balls;
+  return { match, balls };
 }
 
 function socketUrl(since: number) {
@@ -112,6 +123,9 @@ export function subscribe(onChange: (state: FeedState) => void) {
         // failed replay closes the socket instead, so this always means "caught up".
         const { count } = frame;
         replaying = false;
+        // The replay could not start right after this page's last ball: reload the match and
+        // its latest balls. Live balls keep coming over this socket meanwhile.
+        if (frame.gap === true) void reloadSnapshot();
         if (!recovering || !Number.isSafeInteger(count) || count < 0) return;
         recovering = false;
         clearTimeout(downTimer);
@@ -219,15 +233,22 @@ export function subscribe(onChange: (state: FeedState) => void) {
     connect();
   }
 
+  async function reloadSnapshot() {
+    try {
+      const { match, balls } = await snapshot(lifetime.signal);
+      if (lifetime.signal.aborted) return;
+      // Live balls that arrived meanwhile are the snapshot's own or newer: appendBalls keeps
+      // only the newer ones.
+      update({ match, balls: appendBalls(appendBalls([], balls), state.balls) });
+    } catch {
+      // The page keeps what it has; the next reconnect replays from its last ball again.
+    }
+  }
+
   async function start(attempt = 0) {
     try {
-      const [matches, balls] = await Promise.all([
-        api<Match[]>('/api/matches', { signal: lifetime.signal }),
-        initialDeliveries(lifetime.signal),
-      ]);
+      const { match, balls } = await snapshot(lifetime.signal);
       if (lifetime.signal.aborted) return;
-      const match = matches.find((item) => item.id === 'demo');
-      if (!match) throw new Error('Match unavailable');
       update({
         match,
         balls: appendBalls([], balls),

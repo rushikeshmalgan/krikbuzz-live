@@ -67,7 +67,7 @@ Success: 200, a JSON **array** of matches. The brief says "list of matches" with
 Auth: none
 Query: `since` integer ≥ 0, default 0.
 Success: 200 `{ "balls": [ Ball ] }`: **every** stored ball with `seq > since`, ascending by seq, in **one response, with no paging** (brief: "every ball after seq").
-Retention keeps the current and previous cycle (at most about 130 balls), so the response stays small. If `since` is older than the oldest retained ball, the list starts at the oldest retained ball (ASSUMPTION: the brief leaves this open).
+Retention keeps 24 hours of balls (25 Dec; the current and previous cycle before), about 34,560, so `since=0` returns about 12 MB (about 0.4 s of query and JSON, measured locally); the web app asks for its last 200 balls instead. If `since` is older than the oldest retained ball, the list starts at the oldest retained ball (ASSUMPTION: the brief leaves this open).
 Errors: 400 VALIDATION_ERROR (`since` is not a non-negative integer), 404 NOT_FOUND (unknown match)
 
 **Ball object** (same in REST and WebSocket):
@@ -104,7 +104,7 @@ Field rules:
 Auth: none to watch.
 Query (ours): `matchId` is required; `since` is optional and follows the REST feed's rule (digits only, at most 15); each may appear once. `since` drives the replay (below).
 Server → client messages:
-- `{ "type": "replay_done", "count": 3 }` goes once to the connecting fan after a successful replay with `since`, including `since=0`. The nonnegative integer `count` is the number of ball frames sent from the backlog and buffer after deduplication. It can be zero. Other messages do not count. An omitted `since` or interrupted replay produces no marker.
+- `{ "type": "replay_done", "count": 3 }` goes once to the connecting fan after a successful replay with `since`, including `since=0`. The nonnegative integer `count` is the number of ball frames sent from the backlog and buffer after deduplication. It can be zero. Other messages do not count. An omitted `since` or interrupted replay produces no marker. `"gap": true` (25 Dec) is added when retention had deleted balls after `since` (the replay could not start at `since + 1`): `{ "type": "replay_done", "count": 3, "gap": true }`. The web page then reloads the match and its latest balls. Without a gap the marker is unchanged.
 - `{ "type": "ball", "seq": 1042, ...Ball, "sentAt": "2026-12-22T10:00:00.064Z" }` **[contract: type + integer seq]**
   - `sentAt` (ours, 23 Dec): when the server sent the message, on its own clock, in the same format as `createdAt`. It is built once per ball, so every fan of the match gets the same value. `sentAt` minus `createdAt` is the server's share of the delay, measured on one clock. A replayed ball gets the time of the replay. REST balls have no `sentAt`.
 - `{ "type": "commentary", "seq": 1042, "text": "...", "source": "ai" }` (sent when T-014 replaces the template line of a ball already sent with the AI line, once the new line is stored; it may arrive after later balls, so `seq` says which ball it belongs to)
@@ -117,7 +117,7 @@ Server → client messages:
 Replay on connect (missed balls since `since`, then live):
 1. Subscribe the socket to the match room in buffering mode **before** reading the backlog; live events that arrive meanwhile are buffered.
 2. Fix a replay high-water mark (the match's last seq at that moment).
-3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none).
+3. Send the backlog `seq > since` up to the high-water mark from the database in batches of 500 (paging is internal to the server; the REST endpoint has none), pausing while more than 64 KiB wait on the fan's socket (at most 10 s at a time; then the fan is dropped and reconnects).
 4. Flush buffered balls in sequence order, skipping any sequence already sent.
 5. Send `replay_done` to this fan before the first live ball. Use its `count` for the recovery banner. It carries no sequence and leaves the reconnect cursor unchanged.
 
@@ -126,10 +126,10 @@ Replay on connect (missed balls since `since`, then live):
 **Status (24 Dec):** built (T-007: `apps/server/src/realtime/replay.ts`, with the buffering in `hub.ts`). Decisions:
 - No `since`: live only, nothing is replayed (a first visit).
 - `since` at or above the latest ball (e.g. a client that saw the database before a reset): nothing is replayed; the fan goes live.
-- `since` older than the oldest retained ball: the replay starts at the oldest ball kept.
+- `since` older than the oldest retained ball (24 hours kept since 25 Dec): the replay starts at the oldest ball kept, and `replay_done` says `"gap": true`.
 - More than 1000 live balls buffered during a replay: the fan is dropped (the socket is terminated, so the client sees 1006) and reconnects.
 
-Retention runs only when a new cycle starts and keeps the previous cycle, so it cannot remove rows during a replay that takes milliseconds. No extra locking is needed.
+Retention runs only when a cycle ends and deletes the balls bowled more than 24 hours earlier. A replay reaching back that far can lose balls it has not sent yet; it then reports `"gap": true` too. No extra locking is needed.
 Historical gaps caused by retention are allowed (if `since` is older than the oldest retained ball, replay starts there). Gaps or duplicates within retained replay and live delivery are not.
 Close codes: 4004 unknown match, 4000 bad params.
 - Reasons (ours): 4000 `matchId is required`, `matchId must be given once` or `since must be a non-negative integer`; 4004 `Unknown match`.
@@ -209,7 +209,7 @@ Request (ours: the brief leaves the body open): `{ "action": "start" | "stop" | 
 - `stop`: status `stopped`; no new balls until `start` or `reset`.
 - A `reset` during a break takes effect when that break would have ended: the simulator sleeps until then (the response already shows `live`). A stop during a break holds play past the break's end; a start before that end lets the break run on (tests: `simulator.integration.test.ts`, "breaks").
 - Every action also reaches the match's fans as a `match_status` message (WebSocket, above), so a stop shows as "Match paused" at once.
-- `reset`: starts a new cycle from innings 1, over 1, with status `live`. Sequence numbers are never reset, earlier predictions keep their original cycle, and predictions for overs not completed in the abandoned cycle stay unscored (void). Retention runs as at a natural new cycle (balls older than the previous cycle are deleted).
+- `reset`: starts a new cycle from innings 1, over 1, with status `live`. Sequence numbers are never reset, earlier predictions keep their original cycle, and predictions for overs not completed in the abandoned cycle stay unscored (void). Retention runs as at the end of a cycle (balls bowled more than 24 hours ago are deleted).
 
 Success: 200 `{ "match": <the same object as one entry of GET /api/matches> }`
 Errors: 400 VALIDATION_ERROR (unknown action, or a body that is not an object), 401, 403, 404 NOT_FOUND

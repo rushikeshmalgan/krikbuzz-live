@@ -62,8 +62,8 @@ export const HEARTBEAT_MS = 30_000;
 // with it. Past the limit the fan is dropped. Skipping balls instead would leave a silent
 // gap in its feed, which the contract forbids; a dropped fan reconnects with since and the
 // replay fills the gap. 256 KiB is about 650 balls (a ball frame is about 400 bytes). A
-// healthy fan has almost nothing waiting, and the largest replay burst (under two cycles,
-// at most about 150 balls) stays well below it.
+// healthy fan has almost nothing waiting. A long replay (24 hours of balls since 25 Dec) waits
+// for the fan's queue to drain as it goes (replay.ts), so it stays below the limit too.
 export const MAX_BUFFERED_BYTES = 256 * 1024;
 
 // Live balls held for one fan while its replay runs. A replay takes well under a second, so
@@ -97,8 +97,13 @@ export interface Hub {
   // Sends one ball frame to one fan, with the backpressure check, and records its seq.
   // false = not sent (the socket is closing or the fan was dropped). The replay will use it.
   send(connection: FanConnection, seq: number, frame: string): boolean;
-  // Only this fan gets the marker. It has no sequence and never moves lastSentSeq.
-  replayDone(connection: FanConnection, count: number): void;
+  // Only this fan gets the marker. It has no sequence and never moves lastSentSeq. gap (25 Dec):
+  // retention had deleted balls the fan missed, so the client should reload its snapshot. The
+  // field is sent only when true, so the marker is unchanged otherwise.
+  replayDone(connection: FanConnection, count: number, gap?: boolean): void;
+  // Drops a fan at once (the socket is terminated, so the client sees 1006 and reconnects).
+  // The replay uses it for a fan that stops taking frames.
+  drop(connection: FanConnection, reason: string): void;
   // One heartbeat round now; start() runs one every heartbeatMs.
   heartbeat(): void;
   start(): void;
@@ -246,9 +251,11 @@ export function createHub({
     broadcastBall,
     broadcast,
     send,
-    replayDone(connection, count) {
-      deliver(connection, JSON.stringify({ type: 'replay_done', count }));
+    replayDone(connection, count, gap = false) {
+      const marker = gap ? { type: 'replay_done', count, gap } : { type: 'replay_done', count };
+      deliver(connection, JSON.stringify(marker));
     },
+    drop,
     heartbeat,
     start() {
       if (timer === undefined) {

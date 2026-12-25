@@ -46,7 +46,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 
 ### Realtime
 - **FR-RT-01** (brief M3) WebSocket at `/ws?matchId=<id>&since=<seq>`. Each new ball is pushed as a message with `"type":"ball"` and its `seq`.
-- **FR-RT-02** On connect with `since`, the client first receives every missed **retained** ball (seq > since), then live balls. No gaps, no duplicates, ascending order. If `since` is older than the oldest retained ball, replay starts at the oldest retained ball; that historical gap is allowed.
+- **FR-RT-02** On connect with `since`, the client first receives every missed **retained** ball (seq > since), then live balls. No gaps, no duplicates, ascending order. If `since` is older than the oldest retained ball, replay starts at the oldest retained ball; that historical gap is allowed, and since 25 Dec `replay_done` reports it (`"gap": true`) so the client reloads its snapshot.
 - **FR-RT-03** 50 concurrent clients each receive a new ball within 1 second of it being created (tested on the live link).
 - **FR-RT-04** The server pings clients and drops dead connections.
 
@@ -101,9 +101,9 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 | Chat length | 1–280 characters after trimming (Unicode code points: an emoji is one) |
 | Password | ≥ 8 chars, bcrypt |
 | Token | JWT, 7-day expiry |
-| Ball retention | Keep the current and previous cycle; delete older, only when a new cycle starts (ASSUMPTION: the brief leaves old `since` values open) |
+| Ball retention | 24 hours (the author's decision, 25 Dec; the current and previous cycle before), deleted when a cycle ends and on reset: about 34,560 balls, 7.3 MiB with indexes (ASSUMPTION: the brief leaves old `since` values open) |
 | Feed (REST) | Every retained ball after `since` in one response, no paging (brief) |
-| Replay (WebSocket) | Read from the database in pages of 500 internally; starts at the oldest retained ball if `since` is older |
+| Replay (WebSocket) | Read from the database in pages of 500 internally, paced by the fan's send buffer; starts at the oldest retained ball if `since` is older, and `replay_done` then says `"gap": true` |
 
 ## 6. Non-functional
 - 50 clients get each ball within 1 s on the live link.

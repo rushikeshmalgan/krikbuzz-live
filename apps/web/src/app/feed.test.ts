@@ -43,7 +43,11 @@ function ball(seq: number): Ball {
 
 // `page` is the page's own address when the app is served by the API server itself: no API or
 // WebSocket URL is configured then, and both come from the page's origin.
-async function start({ viewers = 4, page }: { viewers?: number; page?: string } = {}) {
+async function start({
+  viewers = 4,
+  page,
+  lastSeq = 1,
+}: { viewers?: number; page?: string; lastSeq?: number } = {}) {
   vi.useFakeTimers();
   if (page === undefined) {
     vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test');
@@ -63,7 +67,7 @@ async function start({ viewers = 4, page }: { viewers?: number; page?: string } 
         teamA: 'India',
         teamB: 'Australia',
         status: 'live',
-        lastSeq: 1,
+        lastSeq,
         viewers,
       };
       return Response.json([match]);
@@ -104,6 +108,54 @@ it("uses the page's own origin when no URLs are configured: https gives wss, htt
   const local = await start({ page: 'http://localhost:4000/' });
   expect(String(sockets[0]!.url)).toBe('ws://localhost:4000/ws?matchId=demo&since=1');
   local.stop();
+});
+
+// The server keeps 24 hours of balls (25 Dec), so the page asks only for its latest ones.
+it('loads only the latest 200 balls: since is the match lastSeq minus 200', async () => {
+  const { requests, stop } = await start({ lastSeq: 5000 });
+  expect(requests.mock.calls.map(([url]) => url)).toEqual([
+    'https://api.test/api/matches',
+    'https://api.test/api/matches/demo/balls?since=4800',
+  ]);
+  stop();
+});
+
+it('reloads the match and its latest balls when the replay reports a gap', async () => {
+  const { requests, stop, state } = await start();
+  const socket = sockets[0]!;
+  // Retention deleted 2 to 9: the replay starts at 10.
+  socket.sendFrame(10);
+  socket.sendFrame(11);
+  expect(state().balls.map((b) => b.seq)).toEqual([1, 10, 11]);
+  requests.mockImplementation(async (url: string) => {
+    if (new URL(url).pathname === '/api/matches') {
+      const match: Match = {
+        id: 'demo',
+        cycle: 1,
+        teamA: 'India',
+        teamB: 'Australia',
+        status: 'live',
+        lastSeq: 12,
+      };
+      return Response.json([match]);
+    }
+    return Response.json({ balls: [ball(10), ball(11), ball(12)] });
+  });
+
+  socket.emit({ type: 'replay_done', count: 2, gap: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(requests).toHaveBeenCalledTimes(4);
+  expect(state().balls.map((b) => b.seq)).toEqual([10, 11, 12]);
+  stop();
+});
+
+it('does not reload after a replay without a gap', async () => {
+  const { requests, stop } = await start();
+  sockets[0]!.emit({ type: 'replay_done', count: 0 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requests).toHaveBeenCalledTimes(2);
+  stop();
 });
 
 it('uses REST only at startup and uses the server count before the first live ball', async () => {
@@ -464,8 +516,9 @@ async function startCold(failures: number) {
   let calls = 0;
   const fetches = vi.fn(async (url: string) => {
     calls += 1;
-    // Two requests per attempt: the matches list and the balls.
-    if (calls <= failures * 2) return new Response('', { status: 503 });
+    // One request per failed attempt: the matches list fails, so the balls (which need its
+    // lastSeq, since 25 Dec) are never asked for.
+    if (calls <= failures) return new Response('', { status: 503 });
     if (new URL(url).pathname === '/api/matches') {
       return Response.json([
         { id: 'demo', cycle: 1, teamA: 'India', teamB: 'Australia', status: 'live', lastSeq: 1 },
@@ -485,24 +538,24 @@ async function startCold(failures: number) {
 // at once must span that minute: waits of 2, 4, 8, 16 and 30 s.
 it('retries a failed first load for about a minute, then shows the error with Retry', async () => {
   const { fetches, stop, state } = await startCold(6);
-  expect(fetches).toHaveBeenCalledTimes(2);
+  expect(fetches).toHaveBeenCalledTimes(1);
   expect(state()?.error ?? null).toBeNull();
   for (const [seconds, calls] of [
-    [2, 4],
-    [4, 6],
-    [8, 8],
-    [16, 10],
-    [30, 12],
+    [2, 2],
+    [4, 3],
+    [8, 4],
+    [16, 5],
+    [30, 6],
   ] as const) {
     await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
-    expect(fetches).toHaveBeenCalledTimes(calls - 2);
+    expect(fetches).toHaveBeenCalledTimes(calls - 1);
     expect(state()?.error ?? null).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
     expect(fetches).toHaveBeenCalledTimes(calls);
   }
   expect(state()?.error).toBe('Couldn’t load the match.');
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(fetches).toHaveBeenCalledTimes(12);
+  expect(fetches).toHaveBeenCalledTimes(6);
   expect(sockets).toHaveLength(0);
   stop();
 });

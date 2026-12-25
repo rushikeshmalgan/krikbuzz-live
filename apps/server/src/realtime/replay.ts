@@ -8,18 +8,50 @@
 // - since = null: a first visit. Live only, no replay.
 // - since >= the latest ball (including a since from before a database reset): nothing to
 //   replay; the fan goes live with whatever was buffered.
-// - since older than the retained history: the query simply starts at the oldest ball kept.
+// - since older than the retained history (24 hours since 25 Dec): the query simply starts at
+//   the oldest ball kept, and replay_done says gap: true, so the client reloads its snapshot.
+//   Seqs are never reused and the balls kept have no holes, so a gap shows as a first ball
+//   after since + 1, or as no ball at all up to the high-water mark.
+// - A long replay (since=0 is about 34,560 balls, 13 MB, with 24 hours kept) pauses whenever
+//   the fan's send buffer is full, so the hub's slow-fan limit (MAX_BUFFERED_BYTES) never
+//   drops a fan that is reading; one that takes nothing for drainWaitMs is dropped.
 // - Errors throw: connection.ts closes the socket with 1011 and the client reconnects.
 import type { Pool } from 'pg';
+import { WebSocket } from 'ws';
 import { BALL_COLUMNS, toBall, type BallRow } from '../matches/views.js';
 import type { ReplayFn } from './connection.js';
-import { ballFrame, type Hub } from './hub.js';
+import { ballFrame, type FanSocket, type Hub } from './hub.js';
 
-// Balls per query. Retention keeps under two cycles (about 150 balls), so one page is the
-// norm; the loop exists so a longer history cannot become one huge read and burst.
+// Balls per query, so a long history is read in pieces rather than one huge read.
 export const REPLAY_PAGE_SIZE = 500;
+// The backlog pauses while more than this waits on the fan's socket (about 160 balls), well
+// under the hub's 256 KiB limit...
+export const REPLAY_PAUSE_BYTES = 64 * 1024;
+// ...for at most this long at a time.
+export const REPLAY_DRAIN_WAIT_MS = 10_000;
+const DRAIN_POLL_MS = 10;
 
-export function createReplay(pool: Pool, hub: Hub): ReplayFn {
+export interface ReplayOptions {
+  drainWaitMs?: number;
+}
+
+// true once at most REPLAY_PAUSE_BYTES wait; false if the socket closed or the wait ran out.
+async function drained(socket: FanSocket, waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  while (socket.bufferedAmount > REPLAY_PAUSE_BYTES) {
+    if (socket.readyState !== WebSocket.OPEN || Date.now() >= deadline) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, DRAIN_POLL_MS));
+  }
+  return true;
+}
+
+export function createReplay(
+  pool: Pool,
+  hub: Hub,
+  { drainWaitMs = REPLAY_DRAIN_WAIT_MS }: ReplayOptions = {},
+): ReplayFn {
   return async function replayMissed(connection, matchId, since) {
     if (since === null) {
       return;
@@ -28,6 +60,9 @@ export function createReplay(pool: Pool, hub: Hub): ReplayFn {
     //    connection.buffer instead of the socket.
     connection.replaying = true;
     let count = 0;
+    // The seq this fan needs next; a ball after it means retention deleted some (a gap).
+    let next = since + 1;
+    let gap = false;
     try {
       // 2. High-water mark: every ball up to last_seq is committed. Any later ball commits
       //    after this read, so after the flag went up, so it is in the buffer.
@@ -52,12 +87,23 @@ export function createReplay(pool: Pool, hub: Hub): ReplayFn {
         }
         for (const row of rows) {
           const ball = toBall(row);
+          // Paced: wait while the fan's socket has a lot waiting. Live balls meanwhile go
+          // to connection.buffer, as for any replay.
+          const { socket } = connection;
+          if (socket.bufferedAmount > REPLAY_PAUSE_BYTES && !(await drained(socket, drainWaitMs))) {
+            if (socket.readyState === WebSocket.OPEN) {
+              hub.drop(connection, `replay not read for ${drainWaitMs} ms`);
+            }
+            return;
+          }
+          gap ||= ball.seq > next;
           // hub.send records connection.lastSentSeq. false = the fan was dropped or left.
           if (!hub.send(connection, ball.seq, ballFrame(ball))) {
             return;
           }
           count++;
           cursor = ball.seq;
+          next = ball.seq + 1;
         }
       }
 
@@ -68,13 +114,17 @@ export function createReplay(pool: Pool, hub: Hub): ReplayFn {
         if (seq <= connection.lastSentSeq) {
           continue;
         }
+        gap ||= seq > next;
         if (!hub.send(connection, seq, frame)) {
           return;
         }
         count++;
+        next = seq + 1;
       }
+      // Balls up to the high-water mark existed but none came back: retention deleted them.
+      gap ||= next <= highWater;
       // Still synchronous with the flush. A failed replay must never signal completion.
-      hub.replayDone(connection, count);
+      hub.replayDone(connection, count, gap);
     } finally {
       // 5. Live. Also runs on an error or a dropped fan, so the buffer never outlives the
       //    replay.

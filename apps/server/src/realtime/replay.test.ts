@@ -58,8 +58,10 @@ function row(seq: number): BallRow {
 }
 
 // stored: balls in the database. duringQuery: runs inside the first query, before it answers.
-function fakePool(stored: number[], duringQuery?: () => void) {
-  let lastSeq = stored.length === 0 ? 0 : Math.max(...stored);
+// latest: the match's last_seq, when retention has deleted balls up to it (default: the last
+// stored ball).
+function fakePool(stored: number[], duringQuery?: () => void, latest?: number) {
+  let lastSeq = latest ?? (stored.length === 0 ? 0 : Math.max(...stored));
   let first = true;
   const pool = {
     query(sql: string, params: unknown[]) {
@@ -84,11 +86,16 @@ function fakePool(stored: number[], duringQuery?: () => void) {
   };
 }
 
-function setup(stored: number[], since: number | null, duringQuery?: (hub: Hub) => void) {
+function setup(
+  stored: number[],
+  since: number | null,
+  duringQuery?: (hub: Hub) => void,
+  latest?: number,
+) {
   const hub = createHub();
   const socket = new FakeSocket();
   const connection = createFanConnection(socket, 'demo', since);
-  const db = fakePool(stored, () => duringQuery?.(hub));
+  const db = fakePool(stored, () => duringQuery?.(hub), latest);
   hub.join(connection);
   const replay = createReplay(db.pool, hub);
   return { hub, socket, connection, db, run: () => replay(connection, 'demo', since) };
@@ -188,10 +195,78 @@ describe('replay', () => {
     },
   );
 
-  it('since older than the retained history starts at the oldest ball kept', async () => {
+  it('since older than the retained history starts at the oldest ball kept, and says there is a gap', async () => {
     const t = setup([100, 101, 102], 5);
     await t.run();
-    expect(t.socket.frames()).toEqual([100, 101, 102, { type: 'replay_done', count: 3 }]);
+    expect(t.socket.frames()).toEqual([
+      100,
+      101,
+      102,
+      { type: 'replay_done', count: 3, gap: true },
+    ]);
+  });
+
+  it('every ball after since is gone (retention deleted them): nothing to send, and a gap', async () => {
+    // The match is at seq 50, but retention has deleted every ball up to it.
+    const t = setup([], 5, undefined, 50);
+    await t.run();
+    expect(t.socket.frames()).toEqual([{ type: 'replay_done', count: 0, gap: true }]);
+  });
+
+  it('a live ball after a deleted backlog is sent, and the gap still reported', async () => {
+    const t = setup([], 5, (hub) => hub.broadcastBall(toBall(row(51))), 50);
+    await t.run();
+    expect(t.socket.frames()).toEqual([51, { type: 'replay_done', count: 1, gap: true }]);
+  });
+
+  it('no gap when the replay starts right after since, even across pages of 500', async () => {
+    const stored = Array.from({ length: 1200 }, (_, i) => i + 1);
+    const t = setup(stored, 0);
+    await t.run();
+    expect(t.socket.frames().at(-1)).toEqual({ type: 'replay_done', count: 1200 });
+  });
+
+  it('a replay larger than the send buffer waits for it to drain, so the fan is not dropped', async () => {
+    // 450 balls of 1000 bytes each: 450 KB, more than MAX_BUFFERED_BYTES (256 KiB). The
+    // network takes everything waiting every 5 ms.
+    const stored = Array.from({ length: 450 }, (_, i) => i + 1);
+    const t = setup(stored, 0);
+    const send = t.socket.send.bind(t.socket);
+    t.socket.send = (data: string) => {
+      send(data);
+      t.socket.bufferedAmount += 1000;
+    };
+    const network = setInterval(() => {
+      t.socket.bufferedAmount = 0;
+    }, 5);
+    try {
+      await t.run();
+    } finally {
+      clearInterval(network);
+    }
+    expect(t.socket.readyState).toBe(OPEN);
+    const frames = t.socket.frames();
+    expect(frames).toHaveLength(451);
+    expect(frames.at(-1)).toEqual({ type: 'replay_done', count: 450 });
+  });
+
+  it('a fan whose buffer never drains is dropped after the wait, and the replay ends', async () => {
+    const stored = Array.from({ length: 450 }, (_, i) => i + 1);
+    const hub = createHub();
+    const socket = new FakeSocket();
+    const connection = createFanConnection(socket, 'demo', 0);
+    hub.join(connection);
+    const replay = createReplay(fakePool(stored).pool, hub, { drainWaitMs: 50 });
+    // Nothing ever leaves: every frame stays waiting.
+    const send = socket.send.bind(socket);
+    socket.send = (data: string) => {
+      send(data);
+      socket.bufferedAmount += 1000;
+    };
+    await replay(connection, 'demo', 0);
+    expect(socket.readyState).toBe(CLOSED);
+    expect(socket.frames().length).toBeLessThan(450);
+    expect(socket.sent.some((data) => data.includes('replay_done'))).toBe(false);
   });
 
   it('a fan whose replay buffer fills up is dropped', () => {

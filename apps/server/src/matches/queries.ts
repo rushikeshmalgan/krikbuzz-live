@@ -20,7 +20,9 @@ export async function listMatches(pool: Pool, breaks: Breaks): Promise<MatchSumm
 }
 
 // null = unknown match. Every ball after `since`, in one response with no LIMIT
-// (brief: "every ball after seq"); retention keeps this to about two cycles of balls.
+// (brief: "every ball after seq"). With 24 hours kept, since=0 is up to about 34,560 balls:
+// about 12 MB and 0.4 s of query and JSON (measured locally, 25 Dec). The web app asks only
+// for its last 200 balls.
 export async function ballsSince(
   pool: Pool,
   matchId: string,
@@ -69,11 +71,13 @@ export async function applySimulateAction(
     );
     const row = rows[0];
     if (row !== undefined) {
-      // Same retention rule as a natural new cycle: keep the previous and current cycle.
-      await client.query('DELETE FROM balls WHERE match_id = $1 AND cycle < $2', [
-        matchId,
-        row.cycle - 1,
-      ]);
+      // The retention of a cycle's end (sim/simulator.ts, since 25 Dec): delete the balls
+      // bowled more than 24 hours ago. A reset is rare, so a plain filter on created_at is
+      // cheap enough here.
+      await client.query(
+        "DELETE FROM balls WHERE match_id = $1 AND created_at < now() - interval '24 hours'",
+        [matchId],
+      );
     }
     await client.query('COMMIT');
     // '{}' is no break, so the reset match shows live.
