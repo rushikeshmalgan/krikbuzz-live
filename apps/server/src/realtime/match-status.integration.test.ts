@@ -93,17 +93,29 @@ describe.skipIf(testUrl === undefined || testUrl === '')('match_status (TEST_DAT
       expect(messages.some((m) => m.type === 'ball' && m.seq === resumed?.ball.seq)).toBe(true),
     );
 
+    // Only the messages from innings 1's last ball to the first ball of innings 2. With random
+    // outcomes that ball can win the chase (1 over an innings: a small target), and then
+    // over_scored and match_status "upcoming" follow it (25 Dec: a clean clone failed so).
     const lastSeq = last.ball.seq;
-    const types = messages
-      .filter((m) => m.type !== 'leaderboard' && m.type !== 'viewers')
-      .map((m) => m.type);
-    const endsAt = messages.findIndex((m) => m.type === 'ball' && m.seq === lastSeq);
-    expect(types.slice(-4)).toEqual(['over_scored', 'match_status', 'match_status', 'ball']);
-    expect(messages.slice(endsAt + 1).filter((m) => m.type === 'match_status')).toEqual([
+    const endIndex = messages.findIndex((m) => m.type === 'ball' && m.seq === lastSeq);
+    const resumedIndex = messages.findIndex(
+      (m) => m.type === 'ball' && m.seq === resumed?.ball.seq,
+    );
+    const window = messages
+      .slice(endIndex, resumedIndex + 1)
+      .filter((m) => m.type !== 'leaderboard' && m.type !== 'viewers');
+    expect(window.map((m) => m.type)).toEqual([
+      'ball',
+      'over_scored',
+      'match_status',
+      'match_status',
+      'ball',
+    ]);
+    expect(window.filter((m) => m.type === 'match_status')).toEqual([
       { type: 'match_status', status: 'innings_break', resumesAt: '2026-12-24T14:00:10.000Z' },
       { type: 'match_status', status: 'live', resumesAt: null },
     ]);
-    expect(messages.at(-1)).toMatchObject({ type: 'ball', seq: lastSeq + 1, innings: 2 });
+    expect(window.at(-1)).toMatchObject({ type: 'ball', seq: lastSeq + 1, innings: 2 });
   });
 
   it('an admin stop, start or reset reaches the fans as match_status, with the status GET shows', async () => {
