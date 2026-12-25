@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Session } from './api';
 import { askNotice, askQuestion, questionLength, QUESTION_MAX } from './ask-client';
 import { singleFlight } from './single-flight';
+import { useVoiceSupported, VoiceButton } from './voice-button';
 
 type Exchange = { id: number; userId: string; question: string; answer: string; askedAt: number };
 
@@ -103,15 +104,26 @@ type AskProps = {
 
 export function Ask({ session, onSignIn, state }: AskProps) {
   const [draft, setDraft] = useState('');
+  // Why voice input stopped early (microphone blocked, nothing heard), until the fan acts.
+  const [voiceProblem, setVoiceProblem] = useState('');
+  const voice = useVoiceSupported();
   const box = useRef<HTMLTextAreaElement>(null);
   const { exchanges, pending, error, wait, waitTotal } = state;
   const count = questionLength(draft);
   const tooLong = count > QUESTION_MAX;
+  const busy = pending || wait > 0;
   // One short status line: what is happening now, or why nothing can happen yet.
-  const notice = askNotice({ pending, wait, total: waitTotal, error, tooLong });
+  const notice = askNotice({
+    pending,
+    wait,
+    total: waitTotal,
+    error: error || voiceProblem,
+    tooLong,
+  });
 
   async function submit(question: string) {
     if (!session) return onSignIn();
+    setVoiceProblem('');
     if (await state.ask(question)) setDraft('');
     box.current?.focus();
   }
@@ -126,6 +138,8 @@ export function Ask({ session, onSignIn, state }: AskProps) {
       <p className="ask-intro">
         Answers come only from this match’s data: the score, the balls bowled and the players’
         figures. No predictions.
+        {voice &&
+          ' The microphone uses your browser’s speech recognition (Chrome and Edge send the audio to their own speech service); you can check the words before you ask.'}
       </p>
       <form className="chat-composer ask-composer" onSubmit={onSubmit} aria-label="Ask a question">
         <label htmlFor="ask-question" className="ask-label">
@@ -144,6 +158,7 @@ export function Ask({ session, onSignIn, state }: AskProps) {
             onChange={(event) => {
               setDraft(event.target.value);
               state.clearError();
+              setVoiceProblem('');
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -152,11 +167,23 @@ export function Ask({ session, onSignIn, state }: AskProps) {
               }
             }}
           />
+          {session && (
+            <VoiceButton
+              disabled={busy}
+              onText={(text, final) => {
+                setDraft(text);
+                state.clearError();
+                // Back to the box, where Enter asks and the words can be corrected first.
+                if (final) box.current?.focus();
+              }}
+              onProblem={setVoiceProblem}
+            />
+          )}
           <button
             className="chat-send"
             type="submit"
             aria-haspopup={session ? undefined : 'dialog'}
-            disabled={!!session && (count === 0 || tooLong || pending || wait > 0)}
+            disabled={!!session && (count === 0 || tooLong || busy)}
           >
             {!session ? 'Sign in' : pending ? 'Asking…' : 'Ask'}
           </button>
@@ -180,7 +207,7 @@ export function Ask({ session, onSignIn, state }: AskProps) {
             type="button"
             className="ask-chip"
             aria-haspopup={session ? undefined : 'dialog'}
-            disabled={!!session && (pending || wait > 0)}
+            disabled={!!session && busy}
             onClick={() => void submit(question)}
           >
             {question}

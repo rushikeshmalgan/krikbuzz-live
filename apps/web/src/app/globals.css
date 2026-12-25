@@ -766,7 +766,8 @@ button:disabled {
 .theme-toggle:focus-visible,
 .auth-switch:focus-visible,
 .sheet-close:focus-visible,
-.ask-chip:focus-visible {
+.ask-chip:focus-visible,
+.voice-button:focus-visible {
   outline-color: var(--accent);
   outline-offset: var(--rule-width);
 }
@@ -1208,6 +1209,29 @@ body:has(.chat-view) {
   min-height: var(--field-height);
   padding-inline: var(--space-xl);
   white-space: nowrap;
+}
+/* Voice Ask: a square microphone at the box's height, between the box and Ask. While it
+   listens it is pressed and takes the accent fill, like the other buttons that are on. */
+.voice-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--field-height);
+  min-height: var(--field-height);
+  margin: 0;
+  padding: 0;
+  background: var(--control-fill);
+  color: var(--text);
+  border: var(--control-border);
+}
+.voice-button svg {
+  width: var(--nav-icon);
+  height: var(--nav-icon);
+}
+.voice-button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ink);
 }
 .composer-meta {
   min-height: var(--notice-height);
