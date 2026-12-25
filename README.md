@@ -74,6 +74,7 @@ Point `DATABASE_URL` at a local database: the server's simulator bowls balls int
 - `npm run typecheck`, `npm run lint` (ESLint and Prettier), `npm run build` (compiles the server and exports the web app to `apps/web/out`, which the server serves).
 - Load test: `npx tsx apps/server/src/scripts/load-ws.ts wss://<api-host>/ws?matchId=demo 50`
 - Smoke test of a deployment: `npx tsx apps/server/src/scripts/smoke.ts https://<api-host> --origin https://<web-origin>`
+- The required contract (the brief's 11 interfaces, exactly): `apps/server/src/contract.integration.test.ts`, part of `npm test` (it needs `TEST_DATABASE_URL`).
 
 ## Docs
 
