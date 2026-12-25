@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Session } from './api';
-import { mergeMessages, messageLength, type ChatMessage } from './chat-messages';
+import { chatNotice, mergeMessages, messageLength, type ChatMessage } from './chat-messages';
 import { singleFlight } from './single-flight';
 import { useSnapshot } from './use-snapshot';
 
@@ -15,7 +15,13 @@ const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-di
 
 // The limit belongs to the sender and survives switching match tabs.
 export function useChatCooldown(userId?: string) {
-  const [limit, setLimit] = useState<{ userId: string; until: number; seconds: number }>();
+  const [limit, setLimit] = useState<{
+    userId: string;
+    until: number;
+    seconds: number;
+    // The whole wait, as it began: read out once (chatNotice), unlike the countdown.
+    total: number;
+  }>();
   useEffect(() => {
     if (!limit) return;
     const timer = setTimeout(() => {
@@ -24,10 +30,12 @@ export function useChatCooldown(userId?: string) {
     }, 1000);
     return () => clearTimeout(timer);
   }, [limit]);
+  const own = limit && limit.userId === userId ? limit : undefined;
   return {
-    wait: limit && limit.userId === userId ? limit.seconds : 0,
+    wait: own?.seconds ?? 0,
+    waitTotal: own?.total ?? 0,
     start(seconds: number) {
-      if (userId) setLimit({ userId, until: Date.now() + seconds * 1000, seconds });
+      if (userId) setLimit({ userId, until: Date.now() + seconds * 1000, seconds, total: seconds });
     },
   };
 }
@@ -40,7 +48,7 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
   // A double tap on Send posts one message: the second tap comes before `pending` re-renders.
   const [once] = useState(singleFlight);
   const [error, setError] = useState('');
-  const { wait } = cooldown;
+  const { wait, waitTotal } = cooldown;
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const messages = useMemo(
@@ -49,10 +57,21 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
   );
   const count = messageLength(draft);
   const valid = count > 0 && count <= 280 && !draft.includes('\0');
+  const notice = chatNotice({ wait, total: waitTotal, error, tooLong: count > 280 });
+  // The history arrives in one piece (up to 50 messages): read out, it would drown everything
+  // else. The log turns live only after the history is on screen, so only new messages are read.
+  const settled = !history.loading;
+  const [live, setLive] = useState(false);
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
   }, [messages]);
+
+  useEffect(() => {
+    // A timer, not a direct set: the attribute must change in a later render than the history.
+    const timer = setTimeout(() => setLive(settled), 0);
+    return () => clearTimeout(timer);
+  }, [settled]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -94,6 +113,7 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
         tabIndex={0}
         aria-label="Chat history"
         role="log"
+        aria-live={live ? 'polite' : 'off'}
         aria-relevant="additions"
         onScroll={({ currentTarget: el }) => {
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
@@ -164,10 +184,11 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
           </button>
         </div>
         <div className="composer-meta">
-          <span id="chat-notice" role="status" className="composer-notice">
-            {wait
-              ? `Wait ${wait}s before sending`
-              : error || (count > 280 ? 'Message too long' : '')}
+          <span id="chat-notice" className="composer-notice">
+            <span aria-hidden="true">{notice.shown}</span>
+            <span className="sr-only" role="status">
+              {notice.spoken}
+            </span>
           </span>
           <span id="chat-count" className="chat-count" data-over={count > 280}>
             {count}/280

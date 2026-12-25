@@ -71,7 +71,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 - **FR-AI-04** Ask is limited to 5 requests per minute per signed-in user (429 `RATE_LIMITED`) and times out after 8 s with a polite message.
 
 ### Product quality (brief M7, mandatory)
-- **FR-UI-01** Responsive mobile-first UI; loading, empty and error states; keyboard and screen-reader basics (labels, focus order, the live score announced politely).
+- **FR-UI-01** Responsive mobile-first UI; loading, empty and error states; keyboard and screen-reader basics (labels, focus order, visible focus, contrast). Screen readers hear the match politely but not every ball (25 Dec): wickets, the end of each over, all out and a won chase; countdowns are read once, not every second.
 
 ### Good to have and bonus (only after everything above works on the live link)
 - **FR-G1** (brief G1) Scale the WebSocket hub across 2 instances with Redis pub/sub, so both share balls and chat.

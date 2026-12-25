@@ -175,6 +175,8 @@
   background: var(--canvas);
   color: var(--text);
   font: var(--size-body)/var(--leading-body) var(--body-font);
+  /* Keyboard focus never scrolls under the sticky score or the fixed tab bar (WCAG 2.4.11). */
+  scroll-padding-block: var(--header-height) calc(var(--nav-height) + var(--safe));
 }
 
 :root[data-theme='dark'] {
@@ -758,10 +760,13 @@ button:disabled {
   font-weight: var(--weight-bold);
 }
 
+/* Buttons without the accent fill: the ink ring of `button:focus-visible` would vanish on them
+   (ink on the chips' control fill is about 1:1 in both themes). */
 .account-button:focus-visible,
 .theme-toggle:focus-visible,
 .auth-switch:focus-visible,
-.sheet-close:focus-visible {
+.sheet-close:focus-visible,
+.ask-chip:focus-visible {
   outline-color: var(--accent);
   outline-offset: var(--rule-width);
 }

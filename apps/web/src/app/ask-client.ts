@@ -6,6 +6,32 @@ export const QUESTION_MAX = 300;
 
 export const questionLength = messageLength;
 
+// The panel's status line, shown and spoken (as chatNotice): what is happening now, or why
+// nothing can happen yet. The wait is read out once, with its full length, not every second.
+export function askNotice({
+  pending,
+  wait,
+  total,
+  error,
+  tooLong,
+}: {
+  pending: boolean;
+  wait: number;
+  total: number;
+  error: string;
+  tooLong: boolean;
+}) {
+  if (pending) return { shown: 'Thinking…', spoken: 'Thinking…' };
+  if (wait > 0) {
+    return {
+      shown: `You can ask again in ${wait}s (5 questions a minute)`,
+      spoken: `You can ask again in ${total} seconds (5 questions a minute).`,
+    };
+  }
+  const text = error || (tooLong ? 'Question too long' : '');
+  return { shown: text, spoken: text };
+}
+
 // What the panel shows for one question.
 export type AskOutcome =
   | { kind: 'answer'; answer: string }

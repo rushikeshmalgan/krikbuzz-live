@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Session } from './api';
-import { askQuestion, questionLength, QUESTION_MAX } from './ask-client';
+import { askNotice, askQuestion, questionLength, QUESTION_MAX } from './ask-client';
 import { singleFlight } from './single-flight';
 
 type Exchange = { id: number; userId: string; question: string; answer: string; askedAt: number };
@@ -22,7 +22,13 @@ export function useAsk(session: Session | null) {
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [limit, setLimit] = useState<{ userId: string; until: number; seconds: number }>();
+  const [limit, setLimit] = useState<{
+    userId: string;
+    until: number;
+    seconds: number;
+    // The whole wait, as it began: read out once (askNotice), unlike the countdown.
+    total: number;
+  }>();
   // A double tap asks once: the second tap comes before `pending` re-renders.
   const [once] = useState(singleFlight);
   const nextId = useRef(1);
@@ -37,7 +43,8 @@ export function useAsk(session: Session | null) {
     return () => clearTimeout(timer);
   }, [limit]);
 
-  const wait = limit && limit.userId === userId ? limit.seconds : 0;
+  const own = limit && limit.userId === userId ? limit : undefined;
+  const wait = own?.seconds ?? 0;
 
   // True when an answer came back, so the caller can clear the box.
   async function ask(question: string): Promise<boolean> {
@@ -63,7 +70,12 @@ export function useAsk(session: Session | null) {
         answered = true;
       } else if (outcome.kind === 'wait') {
         const until = Date.now() + outcome.seconds * 1000;
-        setLimit({ userId: session.user.id, until, seconds: outcome.seconds });
+        setLimit({
+          userId: session.user.id,
+          until,
+          seconds: outcome.seconds,
+          total: outcome.seconds,
+        });
       } else if (outcome.kind === 'error') {
         setError(outcome.message);
       }
@@ -77,6 +89,7 @@ export function useAsk(session: Session | null) {
     pending,
     error,
     wait,
+    waitTotal: own?.total ?? 0,
     ask,
     clearError: () => setError(''),
   };
@@ -91,9 +104,11 @@ type AskProps = {
 export function Ask({ session, onSignIn, state }: AskProps) {
   const [draft, setDraft] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
-  const { exchanges, pending, error, wait } = state;
+  const { exchanges, pending, error, wait, waitTotal } = state;
   const count = questionLength(draft);
   const tooLong = count > QUESTION_MAX;
+  // One short status line: what is happening now, or why nothing can happen yet.
+  const notice = askNotice({ pending, wait, total: waitTotal, error, tooLong });
 
   async function submit(question: string) {
     if (!session) return onSignIn();
@@ -105,13 +120,6 @@ export function Ask({ session, onSignIn, state }: AskProps) {
     event.preventDefault();
     void submit(draft);
   }
-
-  // One short status line: what is happening now, or why nothing can happen yet.
-  const notice = pending
-    ? 'Thinking…'
-    : wait
-      ? `You can ask again in ${wait}s (5 questions a minute)`
-      : error || (tooLong ? 'Question too long' : '');
 
   return (
     <section className="ask-panel" aria-label="Ask the match">
@@ -154,8 +162,11 @@ export function Ask({ session, onSignIn, state }: AskProps) {
           </button>
         </div>
         <div className="composer-meta">
-          <span id="ask-notice" role="status" className="composer-notice">
-            {notice}
+          <span id="ask-notice" className="composer-notice">
+            <span aria-hidden="true">{notice.shown}</span>
+            <span className="sr-only" role="status">
+              {notice.spoken}
+            </span>
           </span>
           <span id="ask-count" className="chat-count" data-over={tooLong}>
             {count}/{QUESTION_MAX}

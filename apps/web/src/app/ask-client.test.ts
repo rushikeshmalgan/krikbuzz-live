@@ -1,6 +1,36 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Session } from './api';
-import { askQuestion, questionLength, QUESTION_MAX } from './ask-client';
+import { askNotice, askQuestion, questionLength, QUESTION_MAX } from './ask-client';
+
+it('shows the wait as a countdown but speaks it once: the spoken text never changes while it runs', () => {
+  const start = askNotice({ pending: false, wait: 60, total: 60, error: '', tooLong: false });
+  const later = askNotice({ pending: false, wait: 42, total: 60, error: '', tooLong: false });
+
+  expect(start).toEqual({
+    shown: 'You can ask again in 60s (5 questions a minute)',
+    spoken: 'You can ask again in 60 seconds (5 questions a minute).',
+  });
+  expect(later.shown).toBe('You can ask again in 42s (5 questions a minute)');
+  expect(later.spoken).toBe(start.spoken);
+});
+
+it('says Thinking while a question is out; errors and length are shown and spoken alike', () => {
+  const idle = { pending: false, wait: 0, total: 0, error: '', tooLong: false };
+
+  expect(askNotice({ ...idle, pending: true })).toEqual({
+    shown: 'Thinking…',
+    spoken: 'Thinking…',
+  });
+  expect(askNotice({ ...idle, error: 'AI answers aren’t available right now.' })).toEqual({
+    shown: 'AI answers aren’t available right now.',
+    spoken: 'AI answers aren’t available right now.',
+  });
+  expect(askNotice({ ...idle, tooLong: true })).toEqual({
+    shown: 'Question too long',
+    spoken: 'Question too long',
+  });
+  expect(askNotice(idle)).toEqual({ shown: '', spoken: '' });
+});
 
 const session: Session = {
   token: 'fan-token',

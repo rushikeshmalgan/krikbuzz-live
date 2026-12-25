@@ -98,6 +98,7 @@ export function AuthSheet({ onClose, onSignedIn }: AuthSheetProps) {
             type="email"
             name="email"
             autoComplete="username"
+            spellCheck={false}
             maxLength={signup ? 254 : undefined}
             required
             disabled={pending}

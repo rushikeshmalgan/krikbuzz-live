@@ -117,3 +117,61 @@ export function deliveryLabel(ball: Ball) {
       return String(ball.runs);
   }
 }
+
+// The over strip's labels in words, for screen readers: "W" or "Nb+4" alone says little.
+export function deliveryWords(ball: Ball) {
+  if (ball.wicket) return 'wicket';
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  switch (ball.extraType) {
+    case 'wide':
+      return ball.extras > 1 ? `wide, ${ball.extras} runs` : 'wide';
+    case 'noball':
+      return ball.runs ? `no ball, plus ${ball.runs}` : 'no ball';
+    case 'bye':
+      return count(ball.extras, 'bye');
+    case 'legbye':
+      return count(ball.extras, 'leg bye');
+    default:
+      return ball.runs === 0 ? 'no run' : count(ball.runs, 'run');
+  }
+}
+
+// What a screen reader hears after this ball, or null for an ordinary one: a wicket, the end of
+// an over, all out or a won chase, with the score in words ("27 for 2", not "27/2"). A ball
+// comes every 2.5 s: reading every score out would drown everything else on the page.
+function announcement(ball: Ball, team: string, needed: number | null): string | null {
+  // ballInOver counts legal balls, so only a legal ball can be the over's sixth.
+  const overEnd = ball.legal && ball.ballInOver === BALLS_PER_OVER;
+  const won = needed !== null && needed <= 0;
+  if (!ball.wicket && !overEnd && !won) return null;
+  const { runs, wickets, overs } = ball.score;
+  const parts: string[] = [];
+  if (ball.wicket) parts.push('Wicket.');
+  if (overEnd) parts.push(`End of over ${ball.over}.`);
+  parts.push(
+    wickets === 10
+      ? `${team} all out for ${runs}.`
+      : `${team} ${runs} for ${wickets}${overEnd ? '' : ` after ${overs} overs`}.`,
+  );
+  if (won) parts.push(`${team} win.`);
+  return parts.join(' ');
+}
+
+// The newest announcement among the balls after `afterSeq` (the last ball when the Live panel
+// opened), or '' when none of them has one. One live region holds it, so a burst of balls (a
+// replay after a reconnect) is read out once, and nothing from before the fan arrived.
+export function latestAnnouncement(
+  balls: Ball[],
+  { teamA, teamB }: Pick<Match, 'teamA' | 'teamB'>,
+  afterSeq: number,
+) {
+  for (let i = balls.length - 1; i >= 0; i -= 1) {
+    const ball = balls[i];
+    if (!ball || ball.seq <= afterSeq) break;
+    // The chase is won once the runs needed reach 0: count them up to this ball.
+    const needed = ball.innings === 2 ? runsNeeded(balls.slice(0, i + 1)) : null;
+    const text = announcement(ball, ball.innings === 1 ? teamA : teamB, needed);
+    if (text) return text;
+  }
+  return '';
+}

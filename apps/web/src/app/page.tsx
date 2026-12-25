@@ -8,7 +8,16 @@ import { breakNotice } from './break-notice';
 import { Chat, useChatCooldown } from './chat';
 import { initialFeed, reconnecting, subscribe } from './feed';
 import { Brand, TabIcon, TeamFlag } from './icons';
-import { type Ball, type Match, chase, deliveryLabel, highlight, thisOver } from './match';
+import {
+  type Ball,
+  type Match,
+  chase,
+  deliveryLabel,
+  deliveryWords,
+  highlight,
+  latestAnnouncement,
+  thisOver,
+} from './match';
 import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
 import { Stadium } from './stadium';
@@ -80,20 +89,31 @@ function Score({ match, balls, compact }: { match: Match; balls: Ball[]; compact
       <div className="team">
         <TeamFlag name={team} />
         {compact ? (
-          <span aria-label={team}>{team.slice(0, 3).toUpperCase()}</span>
+          // aria-label is ignored on a plain span: the full name is read instead of "IND".
+          <>
+            <span aria-hidden="true">{team.slice(0, 3).toUpperCase()}</span>
+            <span className="sr-only">{team}</span>
+          </>
         ) : (
           <>
             {team} <span>vs {opponent}</span>
           </>
         )}
       </div>
-      <div className="figures" aria-live="polite" aria-atomic="true">
-        <span className="sr-only">{team} </span>
+      {/* Not a live region: the score changes every ball, so it is read on request; the
+          Announcer reads wickets and the end of each over. "27 for 2", not "27 slash 2". */}
+      <div className="figures">
         <strong>
-          {runs}/{wickets}
+          <span aria-hidden="true">
+            {runs}/{wickets}
+          </span>
+          <span className="sr-only">
+            {runs} for {wickets}
+          </span>
         </strong>
         <span className="overs">
-          <b>{overs}</b> ov
+          <b>{overs}</b> <span aria-hidden="true">ov</span>
+          <span className="sr-only">overs</span>
         </span>
       </div>
       {target && (
@@ -137,7 +157,8 @@ function Over({ balls }: { balls: Ball[] }) {
             data-extra={ball.extraType}
             data-legal={ball.legal}
           >
-            {deliveryLabel(ball)}
+            <span aria-hidden="true">{deliveryLabel(ball)}</span>
+            <span className="sr-only">{deliveryWords(ball)}</span>
           </li>
         ))}
         {Array.from({ length: empty }, (_, i) => (
@@ -145,6 +166,18 @@ function Over({ balls }: { balls: Ball[] }) {
         ))}
       </ol>
     </section>
+  );
+}
+
+// The Live panel's one live region. A ball comes every 2.5 s, so screen readers hear only the
+// moments that matter: a wicket, the end of an over, all out, a won chase (latestAnnouncement).
+// Balls bowled before the panel opened are never read out.
+function Announcer({ match, balls }: { match: Match; balls: Ball[] }) {
+  const [openedAfter] = useState(() => balls.at(-1)?.seq ?? 0);
+  return (
+    <p className="sr-only" role="status">
+      {latestAnnouncement(balls, match, openedAfter)}
+    </p>
   );
 }
 
@@ -316,6 +349,7 @@ export default function HomePage() {
         ) : (
           <>
             <Score match={match} balls={balls} compact={!live} />
+            {live && <Announcer match={match} balls={balls} />}
             {live ? (
               balls.length > 0 && (
                 <>

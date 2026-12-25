@@ -1,5 +1,32 @@
 import { expect, it } from 'vitest';
-import { mergeMessages, messageLength, type ChatMessage } from './chat-messages';
+import { chatNotice, mergeMessages, messageLength, type ChatMessage } from './chat-messages';
+
+it('shows the countdown but speaks the whole wait once: the spoken text never changes while it runs', () => {
+  const start = chatNotice({ wait: 10, total: 10, error: '', tooLong: false });
+  const later = chatNotice({ wait: 3, total: 10, error: '', tooLong: false });
+
+  expect(start).toEqual({
+    shown: 'Wait 10s before sending',
+    spoken: 'Too many messages. You can send again in 10 seconds.',
+  });
+  expect(later.shown).toBe('Wait 3s before sending');
+  expect(later.spoken).toBe(start.spoken);
+});
+
+it('shows and speaks an error or a too-long message the same way, and nothing otherwise', () => {
+  expect(chatNotice({ wait: 0, total: 0, error: 'Message blocked', tooLong: false })).toEqual({
+    shown: 'Message blocked',
+    spoken: 'Message blocked',
+  });
+  expect(chatNotice({ wait: 0, total: 0, error: '', tooLong: true })).toEqual({
+    shown: 'Message too long',
+    spoken: 'Message too long',
+  });
+  expect(chatNotice({ wait: 0, total: 0, error: '', tooLong: false })).toEqual({
+    shown: '',
+    spoken: '',
+  });
+});
 
 function message(id: number, second = 0): ChatMessage {
   return {

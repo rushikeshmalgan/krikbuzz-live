@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest';
-import { appendBalls, type Ball, chase, deliveryLabel, highlight, thisOver } from './match';
+import {
+  appendBalls,
+  type Ball,
+  chase,
+  deliveryLabel,
+  deliveryWords,
+  highlight,
+  latestAnnouncement,
+  thisOver,
+} from './match';
 
 function ball(seq: number, fields: Partial<Ball> = {}): Ball {
   return {
@@ -99,4 +108,118 @@ it('discards the previous cycle on reset and on a natural rollover', () => {
   expect(appendBalls([], [first, reset])).toEqual([reset]);
   const next = ball(52, { cycle: 2 });
   expect(appendBalls([first, wide], [next])).toEqual([next]);
+});
+
+const teams = { teamA: 'India', teamB: 'Australia' };
+
+it('announces a wicket and the end of each over, with the score in words; not an ordinary ball', () => {
+  const dot = ball(10, {
+    over: 3,
+    ballInOver: 3,
+    score: { runs: 27, wickets: 1, overs: '2.3', runRate: 10.8 },
+  });
+  const out = ball(11, {
+    over: 3,
+    ballInOver: 4,
+    wicket: true,
+    score: { runs: 27, wickets: 2, overs: '2.4', runRate: 10.13 },
+  });
+  const overEnd = ball(12, {
+    over: 3,
+    ballInOver: 6,
+    score: { runs: 31, wickets: 2, overs: '3.0', runRate: 10.33 },
+  });
+  const lastBallOut = ball(12, {
+    over: 3,
+    ballInOver: 6,
+    wicket: true,
+    score: { runs: 31, wickets: 3, overs: '3.0', runRate: 10.33 },
+  });
+
+  expect(latestAnnouncement([dot], teams, 0)).toBe('');
+  expect(latestAnnouncement([dot, out], teams, 0)).toBe('Wicket. India 27 for 2 after 2.4 overs.');
+  expect(latestAnnouncement([overEnd], teams, 0)).toBe('End of over 3. India 31 for 2.');
+  expect(latestAnnouncement([lastBallOut], teams, 0)).toBe(
+    'Wicket. End of over 3. India 31 for 3.',
+  );
+});
+
+it('a wide or no-ball never ends the over: ballInOver counts legal balls', () => {
+  const wideAfterFive = ball(20, {
+    over: 2,
+    ballInOver: 5,
+    legal: false,
+    extras: 1,
+    extraType: 'wide',
+    score: { runs: 9, wickets: 0, overs: '1.5', runRate: 7.71 },
+  });
+  expect(latestAnnouncement([wideAfterFive], teams, 0)).toBe('');
+});
+
+it('announces all out and a won chase', () => {
+  const allOut = ball(40, {
+    innings: 1,
+    over: 4,
+    ballInOver: 3,
+    wicket: true,
+    score: { runs: 98, wickets: 10, overs: '3.3', runRate: 28 },
+  });
+  const won = ball(70, {
+    innings: 2,
+    over: 5,
+    ballInOver: 2,
+    runs: 4,
+    score: { runs: 99, wickets: 3, overs: '4.2', runRate: 22.85 },
+  });
+
+  expect(latestAnnouncement([allOut], teams, 0)).toBe('Wicket. India all out for 98.');
+  expect(latestAnnouncement([allOut, won], teams, 0)).toBe(
+    'Australia 99 for 3 after 4.2 overs. Australia win.',
+  );
+});
+
+it('says only the newest announcement after the given seq: a burst of balls is read out once', () => {
+  const overOne = ball(6, {
+    over: 1,
+    ballInOver: 6,
+    score: { runs: 8, wickets: 0, overs: '1.0', runRate: 8 },
+  });
+  const out = ball(9, {
+    over: 2,
+    ballInOver: 3,
+    wicket: true,
+    score: { runs: 10, wickets: 1, overs: '1.3', runRate: 6.67 },
+  });
+  const dot = ball(10, {
+    over: 2,
+    ballInOver: 4,
+    score: { runs: 10, wickets: 1, overs: '1.4', runRate: 6 },
+  });
+
+  expect(latestAnnouncement([overOne, out, dot], teams, 0)).toBe(
+    'Wicket. India 10 for 1 after 1.3 overs.',
+  );
+  // Balls at or before the seq the panel opened at are never read out.
+  expect(latestAnnouncement([overOne, out, dot], teams, 9)).toBe('');
+  expect(latestAnnouncement([overOne, dot], teams, 6)).toBe('');
+});
+
+it('puts each delivery of the over strip into words for screen readers', () => {
+  const cases: [Partial<Ball>, string][] = [
+    [{ wicket: true }, 'wicket'],
+    [{ legal: false, extras: 1, extraType: 'wide' }, 'wide'],
+    [{ legal: false, extras: 3, extraType: 'wide' }, 'wide, 3 runs'],
+    [{ legal: false, extras: 1, extraType: 'noball' }, 'no ball'],
+    [{ legal: false, runs: 4, extras: 1, extraType: 'noball' }, 'no ball, plus 4'],
+    [{ extras: 1, extraType: 'bye' }, '1 bye'],
+    [{ extras: 2, extraType: 'bye' }, '2 byes'],
+    [{ extras: 1, extraType: 'legbye' }, '1 leg bye'],
+    [{ extras: 3, extraType: 'legbye' }, '3 leg byes'],
+    [{ runs: 0 }, 'no run'],
+    [{ runs: 1 }, '1 run'],
+    [{ runs: 4 }, '4 runs'],
+  ];
+  for (const [fields, words] of cases) {
+    expect(deliveryWords(ball(1, fields))).toBe(words);
+  }
 });
