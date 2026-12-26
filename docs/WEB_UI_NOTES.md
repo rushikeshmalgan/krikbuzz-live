@@ -11,7 +11,8 @@
 
 ## 2. Change log
 
-- 2026-12-26 · `HEAD` · Claude Code merged the redesign (`ui-redesign` at `485d6a0`, PR #6) into main, resolved locally, and brought back the viewer count in the live mark. Main's Ask tab, voice Ask, accessibility pass and admin bar are kept, with their CSS moved to the redesign's tokens (the merge commit lists the mapping). `49c84f0` (web-ui only: skip buffered balls at or below the replay cursor) is not included: `feed.ts` already drops a ball it has (`feed.test.ts`, "uses REST only at startup"). On the server, a delayed broadcast can still add one to `replay_done.count` in that race.
+- 2026-12-26 · `HEAD` · Claude Code merged light theme C into main (branch `ui-light-polish-c`, rebased on `fd53f16`; variant B's commit comes first and C builds on it). By day only: a white sheet on a pale green outfield with faint mown stripes (a soft green edge on phones), the score on a pale green panel with amber lamps and a red ball, boundary rows tinted pale amber and wicket rows pale red (a new one flashes first, with no flash under reduced motion), and a thin red line along the live header. Night is unchanged. Also in both themes: `ballNumber()` labels each delivery with the ball it is bowled on (legal balls so far + 1, at most 6), so a wide before the first legal ball reads 3.1, not 3.0; and the Ask question box lines up with the intro (no double indent).
+- 2026-12-26 · `0279bb9` · Claude Code merged the redesign (`ui-redesign` at `485d6a0`, PR #6) into main, resolved locally, and brought back the viewer count in the live mark. Main's Ask tab, voice Ask, accessibility pass and admin bar are kept, with their CSS moved to the redesign's tokens (the merge commit lists the mapping). `49c84f0` (web-ui only: skip buffered balls at or below the replay cursor) is not included: `feed.ts` already drops a ball it has (`feed.test.ts`, "uses REST only at startup"). On the server, a delayed broadcast can still add one to `replay_done.count` in that race.
 - 2026-12-25 · main · Built on main by Claude Code, not on web-ui: the Ask tab (`ask.tsx`, `ask-client.ts`), the accessibility pass (`latestAnnouncement`, spoken scores, `chatNotice`), voice Ask (`voice.ts`, `voice-button.tsx`) and the admin bar (`admin.ts`, `admin-bar.tsx`).
 - 2026-12-25 · `485d6a0` · The redesign on `ui-redesign`, nine commits from `69039ee`: Archivo and IBM Plex Mono, separate day and night themes with fewer cards, a circular theme reveal, rolling score digits and moments, ball chips, commentary and tab motion, a small-caps live mark with a pulsing dot, one line for every icon and a line-only stadium.
 - 2026-12-24 · `c4f9ef1` · Added a per-fan `replay_done` marker and used its count for the recovery banner so paused play and clock differences cannot skew the result. Updated the API spec and replay tests. Formatted the stadium SVG component from main to pass repository lint.
@@ -61,7 +62,7 @@ Paths relative to `apps/web/`.
 - `src/app/feed.test.ts` — Socket-only recovery, replay markers, early commentary, deduplication, cycles, close codes, jitter and timer cleanup.
 - `src/app/match.test.ts` — Chase, extras, over slots, duplicates and cycle tests.
 - `src/app/layout.tsx` — Metadata, local fonts, global stylesheet and the script that selects the theme before first paint.
-- `src/app/globals.css` — Edit the first `:root` block for both palettes, stadium colours, typography, spacing, sizes and radii. Each `light-dark()` pair lists day first.
+- `src/app/globals.css` — Edit the first `:root` block for both palettes, stadium colours, typography, spacing, sizes and radii. Each `light-dark()` pair lists day first. Day-only values (the desk and its stripes, the moment-row tints, the radii) are in the `:root:not([data-theme='dark'])` block below it.
 - `src/app/icons.tsx` — Inline SVG brand, tab icons and India/Australia flags.
 - `src/app/stadium.tsx` — Replaces `src/app/stadium.svg`. The inline stadium illustration uses theme variables for its palette.
 - `src/app/fonts/archivo-variable.woff2` — Archivo, variable in weight and width: words and the score (expanded and heavy).
@@ -177,7 +178,7 @@ npm run lint -w @krikbuzz/web
 npm run build -w @krikbuzz/web
 ```
 
-Expect 107 tests across 14 web files (26 Dec), clean type and lint checks, and a successful production build with `/` prerendered.
+Expect 118 tests across 15 web files (26 Dec), clean type and lint checks, and a successful production build with `/` prerendered.
 
 For both workspaces, point `TEST_DATABASE_URL` at an empty, disposable local test database. The integration tests clear tables. Run the following from the root.
 
@@ -213,7 +214,7 @@ Sign up, send a chat message and verify a second browser sees it once. Choose a 
 - Verified the production web build in Edge at 390px against `6d41ea9`. Live and Chat each recovered three balls. Predict recovered zero. Each reconnect used the correct cursor, excluded the first live ball and made no HTTP refill. No missing or duplicate sequences.
 - Ran the feed in Node against unmodified server `6d41ea9` and disposable PostgreSQL. Verified two recovered balls, then zero on the next reconnect. Both counts excluded the next live delivery. Only the initial two GETs ran. Early and late AI commentary were tested with simulated socket frames.
 - Verified dark and light device preferences, keyboard toggling, persistence, blocked storage, draft and prediction retention, and a live chase in Chromium. Checked the signed-in header at widths from 320px to 480px and the centred layout at 1280px.
-- The light palette gives main text on paper 16.0:1 contrast. Red text on the selected tint measures 5.5:1 and control edges against the cream surface measure 3.4:1.
+- Light theme C (26 Dec): no text measured below 4.5:1 on any tab at 360px or 1440px. The lowest is the red WICKET tag at its row's flash peak, 4.73:1 (5.30:1 at rest). Ink and muted text on the score panel measure 16.61:1 and 6.15:1.
 - Checked the new colours on Live during a chase, the auth sheet, selected and disabled prediction controls, the highlighted ranking and Chat. No horizontal overflow at 390px or 1280px.
 - Ran the production app against unmodified server `ab73fdb` with disposable PostgreSQL and Chromium at 390px and 1280px. Verified guest access, keyboard controls, signup, login, sign-out, reload, denied storage and 401 recovery.
 - Verified socket delivery and deduplication, Unicode length, real 422 and 429 responses, countdown expiry, both 409 responses, saved picks, live scoring and ranking updates.
