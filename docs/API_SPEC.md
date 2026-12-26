@@ -67,7 +67,7 @@ Success: 200, a JSON **array** of matches. The brief says "list of matches" with
 Auth: none
 Query: `since` integer ≥ 0, default 0.
 Success: 200 `{ "balls": [ Ball ] }`: **every** stored ball with `seq > since`, ascending by seq, in **one response, with no paging** (brief: "every ball after seq").
-Retention keeps 24 hours of balls (25 Dec; the current and previous cycle before), about 34,560, so `since=0` returns about 12 MB (about 0.4 s of query and JSON, measured locally); the web app asks for its last 200 balls instead. If `since` is older than the oldest retained ball, the list starts at the oldest retained ball (ASSUMPTION: the brief leaves this open).
+Retention keeps 3 hours of balls (26 Dec; 24 hours from 25 Dec, the current and previous cycle before), at most about 4,320, so `since=0` returns at most about 1.6 MB (about 370 bytes a ball; on 26 Dec, before the change, it was 17,826 balls and 6.6 MB); the web app asks for its last 200 balls instead. If `since` is older than the oldest retained ball, the list starts at the oldest retained ball (ASSUMPTION: the brief leaves this open).
 Errors: 400 VALIDATION_ERROR (`since` is not a non-negative integer), 404 NOT_FOUND (unknown match)
 
 **Ball object** (same in REST and WebSocket):
@@ -126,10 +126,10 @@ Replay on connect (missed balls since `since`, then live):
 **Status (24 Dec):** built (T-007: `apps/server/src/realtime/replay.ts`, with the buffering in `hub.ts`). Decisions:
 - No `since`: live only, nothing is replayed (a first visit).
 - `since` at or above the latest ball (e.g. a client that saw the database before a reset): nothing is replayed; the fan goes live.
-- `since` older than the oldest retained ball (24 hours kept since 25 Dec): the replay starts at the oldest ball kept, and `replay_done` says `"gap": true`.
+- `since` older than the oldest retained ball (3 hours kept since 26 Dec): the replay starts at the oldest ball kept, and `replay_done` says `"gap": true`.
 - More than 1000 live balls buffered during a replay: the fan is dropped (the socket is terminated, so the client sees 1006) and reconnects.
 
-Retention runs only when a cycle ends and deletes the balls bowled more than 24 hours earlier. A replay reaching back that far can lose balls it has not sent yet; it then reports `"gap": true` too. No extra locking is needed.
+Retention runs only when a cycle ends (and on reset) and deletes the balls bowled more than 3 hours earlier. A replay reaching back that far can lose balls it has not sent yet; it then reports `"gap": true` too. No extra locking is needed.
 Historical gaps caused by retention are allowed (if `since` is older than the oldest retained ball, replay starts there). Gaps or duplicates within retained replay and live delivery are not.
 Close codes: 4004 unknown match, 4000 bad params.
 - Reasons (ours): 4000 `matchId is required`, `matchId must be given once` or `since must be a non-negative integer`; 4004 `Unknown match`.

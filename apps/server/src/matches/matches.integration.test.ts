@@ -324,11 +324,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         ]);
       });
 
-      // Retention keeps 24 hours of balls (25 Dec; the current and previous cycle before).
-      it('reset also applies retention: balls bowled more than 24 hours ago are deleted', async () => {
+      // Retention keeps 3 hours of balls (26 Dec; 24 hours before, and two cycles before that).
+      it('reset also applies retention: balls bowled more than 3 hours ago are deleted', async () => {
         await bowl([dot]); // cycle 1
         await pool.query(
-          "UPDATE balls SET created_at = created_at - interval '25 hours' WHERE cycle = 1",
+          "UPDATE balls SET created_at = created_at - interval '4 hours' WHERE cycle = 1",
         );
         await call('POST', '/api/matches/demo/simulate', {
           token: admin,
@@ -342,8 +342,12 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         expect(rows).toEqual([{ cycle: 2 }]);
       });
 
-      it('reset keeps the balls of the last 24 hours, whatever their cycle', async () => {
+      it('reset keeps the balls of the last 3 hours, whatever their cycle', async () => {
         await bowl([dot]); // cycle 1
+        // Bowled 2 hours ago: still kept.
+        await pool.query(
+          "UPDATE balls SET created_at = created_at - interval '2 hours' WHERE cycle = 1",
+        );
         await call('POST', '/api/matches/demo/simulate', {
           token: admin,
           body: { action: 'reset' },

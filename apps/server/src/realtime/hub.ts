@@ -62,7 +62,7 @@ export const HEARTBEAT_MS = 30_000;
 // with it. Past the limit the fan is dropped. Skipping balls instead would leave a silent
 // gap in its feed, which the contract forbids; a dropped fan reconnects with since and the
 // replay fills the gap. 256 KiB is about 650 balls (a ball frame is about 400 bytes). A
-// healthy fan has almost nothing waiting. A long replay (24 hours of balls since 25 Dec) waits
+// healthy fan has almost nothing waiting. A long replay (3 hours of balls since 26 Dec) waits
 // for the fan's queue to drain as it goes (replay.ts), so it stays below the limit too.
 export const MAX_BUFFERED_BYTES = 256 * 1024;
 

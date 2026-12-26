@@ -8,11 +8,11 @@
 // - since = null: a first visit. Live only, no replay.
 // - since >= the latest ball (including a since from before a database reset): nothing to
 //   replay; the fan goes live with whatever was buffered.
-// - since older than the retained history (24 hours since 25 Dec): the query simply starts at
+// - since older than the retained history (3 hours since 26 Dec): the query simply starts at
 //   the oldest ball kept, and replay_done says gap: true, so the client reloads its snapshot.
 //   Seqs are never reused and the balls kept have no holes, so a gap shows as a first ball
 //   after since + 1, or as no ball at all up to the high-water mark.
-// - A long replay (since=0 is about 34,560 balls, 13 MB, with 24 hours kept) pauses whenever
+// - A long replay (since=0 is at most about 4,320 balls, 1.6 MB, with 3 hours kept) pauses whenever
 //   the fan's send buffer is full, so the hub's slow-fan limit (MAX_BUFFERED_BYTES) never
 //   drops a fan that is reading; one that takes nothing for drainWaitMs is dropped.
 // - Errors throw: connection.ts closes the socket with 1011 and the client reconnects.

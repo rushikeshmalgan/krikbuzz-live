@@ -101,7 +101,7 @@ A real-time cricket match centre. Fans follow a simulated live match ball by bal
 | Chat length | 1–280 characters after trimming (Unicode code points: an emoji is one) |
 | Password | ≥ 8 chars, bcrypt |
 | Token | JWT, 7-day expiry |
-| Ball retention | 24 hours (the author's decision, 25 Dec; the current and previous cycle before), deleted when a cycle ends and on reset: about 34,560 balls, 7.3 MiB with indexes (ASSUMPTION: the brief leaves old `since` values open) |
+| Ball retention | 3 hours (the author's decision, 26 Dec; 24 hours from 25 Dec, the current and previous cycle before), deleted when a cycle ends and on reset: at most about 4,320 balls, about 0.9 MiB with indexes (ASSUMPTION: the brief leaves old `since` values open) |
 | Feed (REST) | Every retained ball after `since` in one response, no paging (brief) |
 | Replay (WebSocket) | Read from the database in pages of 500 internally, paced by the fan's send buffer; starts at the oldest retained ball if `since` is older, and `replay_done` then says `"gap": true` |
 

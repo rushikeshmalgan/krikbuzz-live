@@ -409,20 +409,20 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       expect(parseState((await matchRow('tiny')).state)).toEqual(initialState());
     });
 
-    // Retention keeps 24 hours of balls (25 Dec; the current and previous cycle before).
-    it('keeps 24 hours of balls: finished cycles stay while their balls are younger', async () => {
+    // Retention keeps 3 hours of balls (26 Dec; 24 hours before, and two cycles before that).
+    it('keeps 3 hours of balls: finished cycles stay while their balls are younger', async () => {
       await ticks(simulator({ matchId: 'tiny' }), 36); // cycles 1, 2 and 3 finished
 
       expect((await matchRow('tiny')).cycle).toBe(4);
       expect(await storedSeqs('tiny')).toEqual(Array.from({ length: 36 }, (_, i) => 1 + i));
     });
 
-    it('deletes the balls bowled more than 24 hours before the last ball of a cycle', async () => {
+    it('deletes the balls bowled more than 3 hours before the last ball of a cycle', async () => {
       const sim = simulator({ matchId: 'tiny' });
       await ticks(sim, 12); // cycle 1
-      // As if cycle 1 had been bowled 25 hours ago.
+      // As if cycle 1 had been bowled 3 hours and 1 minute ago.
       await pool.query(
-        "UPDATE balls SET created_at = created_at - interval '25 hours' WHERE match_id = 'tiny' AND cycle = 1",
+        "UPDATE balls SET created_at = created_at - interval '3 hours 1 minute' WHERE match_id = 'tiny' AND cycle = 1",
       );
 
       await ticks(sim, 11); // cycle 2 but its last ball: retention runs only when a cycle ends
@@ -432,11 +432,11 @@ describe.skipIf(testUrl === undefined || testUrl === '')('simulator (TEST_DATABA
       expect(await storedSeqs('tiny')).toEqual(Array.from({ length: 12 }, (_, i) => 13 + i));
     });
 
-    it('keeps a ball bowled 23 hours ago', async () => {
+    it('keeps a ball bowled 2 hours 59 minutes ago', async () => {
       const sim = simulator({ matchId: 'tiny' });
       await ticks(sim, 12);
       await pool.query(
-        "UPDATE balls SET created_at = created_at - interval '23 hours' WHERE match_id = 'tiny' AND cycle = 1",
+        "UPDATE balls SET created_at = created_at - interval '2 hours 59 minutes' WHERE match_id = 'tiny' AND cycle = 1",
       );
 
       await ticks(sim, 12);

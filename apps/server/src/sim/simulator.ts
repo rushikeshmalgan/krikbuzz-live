@@ -191,15 +191,15 @@ export const BALL_CTES = `moved AS (
     FROM moved
     RETURNING ${BALL_COLUMNS}
   ), retained AS (
-    -- Retention (DB_SCHEMA "Retention", 25 Dec): when a ball ends a cycle, delete the balls
-    -- bowled more than 24 hours before it (reset uses the same 24 hours, matches/queries.ts).
-    -- By seq, through the primary key: every ball before the first one kept (seq and
-    -- created_at rise together), so the read stops at the first young ball, about one cycle
-    -- in (0.4 ms with 24 hours of balls, measured locally).
+    -- Retention (DB_SCHEMA "Retention"): when a ball ends a cycle, delete the balls bowled
+    -- more than 3 hours before it (since 26 Dec; 24 before; reset uses the same 3 hours,
+    -- matches/queries.ts). By seq, through the primary key: every ball before the first one
+    -- kept (seq and created_at rise together), so the read stops at the first young ball
+    -- (0.4 ms with 24 hours of balls, measured locally on 25 Dec).
     DELETE FROM balls
     WHERE $20 AND match_id = $1 AND EXISTS (SELECT 1 FROM moved)
       AND seq < (SELECT seq FROM balls
-                 WHERE match_id = $1 AND created_at >= $19::timestamptz - interval '24 hours'
+                 WHERE match_id = $1 AND created_at >= $19::timestamptz - interval '3 hours'
                  ORDER BY seq LIMIT 1)
   )`;
 
