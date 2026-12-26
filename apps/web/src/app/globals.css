@@ -1,22 +1,37 @@
 /* Theme. Keep all visual values here, including the inline SVG palette. */
 :root {
-  /* Day: a scorer's book. Warm paper, blue-black ink, one ball-red accent.
+  /* Day: a white sheet on a cool grey desk. Black ink does every job a control does; red marks
+     only what is live: the live dot, the brand mark, the stadium's lamps and ball, a wicket and
+     a boundary's flash.
      Night: the outfield under lights. Green-black grass, chalk-white text, floodlight amber.
      Each light-dark() pair lists day first. */
   color-scheme: light;
-  --paper: light-dark(#f4efe4, #0c1913);
-  --ink: light-dark(#1b1c27, #efe8d6);
-  --muted: light-dark(#67625a, #9caa9f);
-  --accent: light-dark(#b0142c, #f0b43f);
-  --wicket: light-dark(#b0142c, #ff7b69);
+  --paper: light-dark(#ffffff, #0c1913);
+  --ink: light-dark(#12141a, #efe8d6);
+  --muted: light-dark(#555b68, #9caa9f);
+  --accent: light-dark(#12141a, #f0b43f);
+  --wicket: light-dark(#c8102e, #ff7b69);
+  --live: light-dark(#c8102e, #f0b43f);
   --on-accent: var(--paper);
-  --field: light-dark(#fbf8f1, #12241b);
-  --edge: light-dark(#8c8577, #5f7a6c);
-  --rule: color-mix(in srgb, var(--ink) 12%, transparent);
-  --faint: color-mix(in srgb, var(--ink) 20%, transparent);
+  --field: light-dark(#f5f6f8, #12241b);
+  --edge: light-dark(#7f8592, #5f7a6c);
+  --rule: light-dark(
+    color-mix(in srgb, var(--ink) 11%, transparent),
+    color-mix(in srgb, var(--ink) 12%, transparent)
+  );
+  --faint: light-dark(
+    color-mix(in srgb, var(--ink) 28%, transparent),
+    color-mix(in srgb, var(--ink) 20%, transparent)
+  );
   --tint: color-mix(in srgb, var(--ink) 6%, transparent);
-  --wash: color-mix(in srgb, var(--accent) 11%, var(--paper));
-  --shade: light-dark(#1b1c27, #000);
+  --wash: light-dark(
+    color-mix(in srgb, var(--ink) 6%, var(--paper)),
+    color-mix(in srgb, var(--accent) 11%, var(--paper))
+  );
+  /* The score bar's and tab bar's edge, firmer by day; the AI tag, muted by day. */
+  --chrome-edge: light-dark(var(--faint), var(--rule));
+  --ai-tag: light-dark(var(--muted), var(--accent));
+  --shade: light-dark(#12141a, #000);
   --scrim: color-mix(in srgb, var(--shade) 50%, transparent);
   --lift: 0 10px 30px color-mix(in srgb, var(--shade) 18%, transparent);
   --clear: transparent;
@@ -86,6 +101,7 @@
   --ball: clamp(32px, 9vw, 36px);
   --ball-compact: min(8vw, 34px);
   --chip-ring: 1.5px;
+  --four-ring: var(--chip-ring);
   --radius-stumps: 8px;
   --position-width: 52px;
   --nav-icon: 22px;
@@ -128,7 +144,10 @@
   --shimmer-duration: 1.2s;
   --tab-fade: 200ms;
   --skeleton-sweep: 1.6s;
-  --shimmer-band: color-mix(in srgb, var(--accent) 75%, var(--ink));
+  --shimmer-band: light-dark(
+    color-mix(in srgb, var(--live) 75%, var(--ink)),
+    color-mix(in srgb, var(--accent) 75%, var(--ink))
+  );
   --skeleton-glint: color-mix(in srgb, var(--ink) 7%, transparent);
 
   /* Flags */
@@ -158,6 +177,23 @@
     var(--clear) 0 72px,
     color-mix(in srgb, var(--ink) 2.5%, transparent) 72px 144px
   );
+}
+
+/* Day only. Past 520 px the page is a white sheet on the desk; corners are crisper, a four's
+   ring is heavier (the chips' own rules are under the over strip). */
+:root:not([data-theme='dark']) {
+  --desk: #eceef2;
+  --four-ring: 2px;
+  --radius-control: 4px;
+  --radius-choice: 6px;
+  --radius-stumps: 3px;
+  --radius-sheet: 12px;
+  background: var(--desk);
+}
+
+:root:not([data-theme='dark']) body {
+  background: var(--paper);
+  box-shadow: 0 0 0 var(--rule-width) var(--rule);
 }
 
 * {
@@ -249,7 +285,7 @@ header h1 {
 header h1 svg {
   width: var(--brand-size);
   height: var(--brand-size);
-  color: var(--accent);
+  color: var(--live);
 }
 
 /* Live, in small caps beside a 6 px dot that pulses while play runs. */
@@ -270,7 +306,7 @@ header h1 svg {
   width: var(--live-dot);
   height: var(--live-dot);
   border-radius: var(--radius-round);
-  background: var(--accent);
+  background: var(--live);
 }
 
 /* The viewer count after the word: "LIVE · 12". A muted number in the number font, with
@@ -314,6 +350,8 @@ header h1 svg {
   height: 100%;
   width: auto;
   opacity: var(--stadium-opacity);
+  /* Its lamps, boards and ball are drawn in the accent; here that is the live red. */
+  --accent: var(--live);
 }
 
 .team,
@@ -388,7 +426,7 @@ header h1 svg {
   position: absolute;
   z-index: -1;
   inset: 46% -0.06em 0.12em;
-  background: var(--accent);
+  background: var(--live);
   opacity: 0;
 }
 
@@ -441,7 +479,7 @@ header h1 svg {
   gap: var(--space-3);
   padding: var(--space-3) var(--gutter);
   background: var(--paper) var(--mown) fixed;
-  border-bottom: var(--hairline);
+  border-bottom: var(--rule-width) solid var(--chrome-edge);
 }
 
 .scorebar .figures {
@@ -559,8 +597,24 @@ header h1 svg {
   color: var(--clear);
 }
 
+/* By day every ball bowled is a quiet ring, and a dot ball is a scorer's dot inside it, so a run
+   never looks lighter than a dot. Wides and no-balls are small outlined tags. */
+:root:not([data-theme='dark']) .strip :is([data-kind='dot'], [data-kind='run']) {
+  border: var(--chip-ring) solid var(--faint);
+}
+
+:root:not([data-theme='dark']) .strip [data-kind='dot'] {
+  background: radial-gradient(circle, var(--ink) 0 3px, var(--clear) 3.5px);
+}
+
+:root:not([data-theme='dark']) .strip [data-kind='extra'] {
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 var(--rule-width) var(--faint);
+}
+
 .strip [data-kind='four'] {
-  border: var(--chip-ring) solid var(--accent);
+  border: var(--four-ring) solid var(--accent);
   color: var(--accent);
   font-weight: var(--weight-semibold);
 }
@@ -598,6 +652,7 @@ header h1 svg {
 
 /* An AI-written commentary line: outlined, so it never reads as a boundary or wicket tag. */
 .tag.ai {
+  color: var(--ai-tag);
   padding-inline: var(--space-1);
   border-radius: var(--radius-control);
   box-shadow: inset 0 0 0 var(--rule-width) currentColor;
@@ -645,7 +700,7 @@ nav {
   inset: auto 0 0;
   z-index: 2;
   background: var(--paper) var(--mown) fixed;
-  border-top: var(--hairline);
+  border-top: var(--rule-width) solid var(--chrome-edge);
   padding-bottom: var(--safe);
 }
 
@@ -1560,12 +1615,12 @@ body:has(.chat-view) {
 
   @keyframes live-pulse {
     from {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 55%, transparent);
     }
 
     70%,
     to {
-      box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+      box-shadow: 0 0 0 5px color-mix(in srgb, var(--live) 0%, transparent);
     }
   }
 }
