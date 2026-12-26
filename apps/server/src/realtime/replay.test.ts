@@ -195,6 +195,30 @@ describe('replay', () => {
     },
   );
 
+  // 26 Dec: the page's banner said "Caught up on 1 delivery" after a reconnect that missed
+  // nothing. In each test below, the broadcast of a ball the fan already has (seq <= since)
+  // lands in the buffer during the replay. The page drops such a copy but shows the count.
+  it('since = the latest ball: nothing missed, so nothing sent and a count of 0', async () => {
+    const t = setup([1, 2, 3], 3, (hub) => hub.broadcastBall(toBall(row(3))));
+    await t.run();
+    expect(t.socket.frames()).toEqual([{ type: 'replay_done', count: 0 }]);
+    expect(t.connection.lastSentSeq).toBe(0);
+  });
+
+  it('since = the latest ball minus 3: the 3 missed balls, then a count of 3', async () => {
+    const t = setup([1, 2, 3, 4, 5, 6], 3, (hub) => hub.broadcastBall(toBall(row(3))));
+    await t.run();
+    expect(t.socket.frames()).toEqual([4, 5, 6, { type: 'replay_done', count: 3 }]);
+  });
+
+  // A since above the database's latest ball comes from before a database reset: the buffered
+  // balls are new to the fan whatever their seq, so they still go out (the decision above).
+  it('since ahead of the database: buffered balls still go out, and count', async () => {
+    const t = setup([1], 99, (hub) => hub.broadcastBall(toBall(row(2))));
+    await t.run();
+    expect(t.socket.frames()).toEqual([2, { type: 'replay_done', count: 1 }]);
+  });
+
   it('since older than the retained history starts at the oldest ball kept, and says there is a gap', async () => {
     const t = setup([100, 101, 102], 5);
     await t.run();

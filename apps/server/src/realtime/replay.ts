@@ -7,7 +7,8 @@
 // Decisions:
 // - since = null: a first visit. Live only, no replay.
 // - since >= the latest ball (including a since from before a database reset): nothing to
-//   replay; the fan goes live with whatever was buffered.
+//   replay; the fan goes live with whatever was buffered after since (all of it after a
+//   reset).
 // - since older than the retained history (3 hours since 26 Dec): the query simply starts at
 //   the oldest ball kept, and replay_done says gap: true, so the client reloads its snapshot.
 //   Seqs are never reused and the balls kept have no holes, so a gap shows as a first ball
@@ -109,9 +110,14 @@ export function createReplay(
 
       // 4. Flush, with no await from here until replaying = false (in finally): a ball
       //    broadcast in between would land in a buffer nobody flushes. The buffer is in seq
-      //    order already (balls are broadcast in commit order). Skip what the backlog sent.
+      //    order already (balls are broadcast in commit order). Skip what the backlog sent,
+      //    and what the fan already had (seq <= since): with an empty backlog lastSentSeq is
+      //    still 0, so a late copy of the fan's own last ball went out and was counted, and
+      //    the page said "Caught up on 1 delivery" (26 Dec). A since above the high-water
+      //    mark is from before a database reset and says nothing about these seqs.
+      const alreadyHad = since <= highWater ? since : 0;
       for (const { seq, frame } of connection.buffer) {
-        if (seq <= connection.lastSentSeq) {
+        if (seq <= alreadyHad || seq <= connection.lastSentSeq) {
           continue;
         }
         gap ||= seq > next;
