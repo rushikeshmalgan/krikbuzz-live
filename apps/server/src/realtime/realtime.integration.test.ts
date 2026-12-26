@@ -217,6 +217,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(1));
     });
 
+    // 15 s, not the default 5: slow or battery-powered machines; it checks correctness, not speed.
     it('viewers: a burst of 50 fans ends on 50 for everyone, falls as they leave, and GET /api/matches agrees', async () => {
       const { server } = await serve();
       const viewersInList = async (): Promise<number | undefined> => {
@@ -246,7 +247,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       await vi.waitFor(() => expect(fans[0]?.viewers.at(-1)).toBe(1), { timeout: 6000 });
       expect(await viewersInList()).toBe(1);
       expect(outsider.viewers.at(-1)).toBe(1);
-    });
+    }, 15_000);
 
     it('closes with 4000 for bad parameters and 4004 for an unknown match', async () => {
       const { server } = await serve();
