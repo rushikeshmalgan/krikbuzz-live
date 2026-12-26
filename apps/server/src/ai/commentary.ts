@@ -4,10 +4,10 @@
 //
 // The trade-offs (ARCHITECTURE decision log, rows 28, 36 and 38):
 // - Within one LLM limit shared with Ask and the chat check (limiter.ts), of which commentary
-//   may use at most 70%. A ball comes every 2.5 s, 24 a minute. At 12 calls a minute
-//   commentary may make 8, so one call covers 3 balls (batchSizeFor) and every ball gets a
-//   line. At least 3 balls a call, so a day's share lasts longer; at most 5, so the reply fits
-//   in 150 tokens.
+//   may use at most 70%. A ball comes every 2.5 s, 24 a minute. One call covers 4 or 5 balls
+//   (batchSizeFor): at the defaults commentary may make 5 calls a minute, so 5 balls a call;
+//   with more calls allowed it still waits for 4 (one call every 10 s), so a day's share lasts
+//   longer (since 26 Dec; it was 3). At most 5, so the reply fits in 150 tokens.
 // - Balls wait in a queue until there are enough for a call. It holds at most 5: when the limit
 //   says no (over budget), the oldest ordinary ball makes room, so big moments (isBigMoment:
 //   wickets, fours, sixes, an over's last ball) keep their place.
@@ -39,8 +39,9 @@ import { completeInTime, LlmError, type LlmProvider, type LlmRequest } from './p
 export const COMMENTARY_TIMEOUT_MS = 5000;
 // One line for the ball feed.
 export const MAX_LINE_CHARS = 200;
-// At least 3 balls a call; at most 5, so 5 lines of up to 15 words fit in 150 tokens.
-export const MIN_BATCH = 3;
+// At least 4 balls a call, so the day's calls last longer; at most 5, so 5 lines of up to
+// 15 words fit in 150 tokens.
+export const MIN_BATCH = 4;
 export const MAX_BATCH = 5;
 export const COMMENTARY_MAX_TOKENS = 150;
 // One log line with the counts (stats) every 100 balls watched.
@@ -54,8 +55,9 @@ export function isBigMoment({ ball, overComplete }: BallEvent): boolean {
 }
 
 // The balls one call covers, so that `callsPerMinute` can give every ball a line with a ball
-// every `ballIntervalMs`: 24 balls a minute and 8 calls make 3. Never fewer than MIN_BATCH,
-// never more than MAX_BATCH (below 5 calls a minute, not every ball can have a line).
+// every `ballIntervalMs`: 24 balls a minute and 5 calls make 5. Never fewer than MIN_BATCH
+// (8 calls would need only 3, but 4 makes them last), never more than MAX_BATCH (below 5 calls
+// a minute, not every ball can have a line).
 export function batchSizeFor(callsPerMinute: number, ballIntervalMs: number): number {
   const ballsPerMinute = 60_000 / ballIntervalMs;
   const needed = callsPerMinute > 0 ? Math.ceil(ballsPerMinute / callsPerMinute) : MAX_BATCH;

@@ -72,12 +72,13 @@ describe('isBigMoment', () => {
 
 describe('batchSizeFor', () => {
   it.each([
-    [8, 2500, 3], // 12 a minute in all: 8 for commentary, 24 balls, so 3 a call
+    [8, 2500, 4], // 12 a minute in all: 8 for commentary, 24 balls: 3 would do, but at least 4
     [5, 2500, 5], // the defaults (8 a minute): 5 for commentary, 4.8 needed, so 5
-    [70, 2500, 3], // plenty of calls: still at least 3 balls a call
+    [70, 2500, 4], // plenty of calls: still at least 4 balls a call
+    [6, 2500, 4], // 6 calls of 4 balls: exactly the 24 balls a minute
     [2, 2500, 5], // too few for every ball: at most 5 a call
     [0, 2500, 5], // none: it never asks anyway
-    [7, 3000, 3], // a ball every 3 s is 20 a minute: 20 / 7, so 3
+    [7, 3000, 4], // a ball every 3 s is 20 a minute: 20 / 7 is 3, but at least 4
   ])('%i calls a minute, a ball every %i ms: %i balls a call', (calls, intervalMs, balls) => {
     expect(batchSizeFor(calls, intervalMs)).toBe(balls);
   });
@@ -136,11 +137,11 @@ describe('fitsBall: a line is checked against the facts of its own ball', () => 
 
 describe('coversEveryBall', () => {
   it.each([
-    [8, 2500, true], // 8 calls of 3 balls: 24
+    [8, 2500, true], // 8 calls of 4 balls: 32 for 24 (6 of them are enough)
     [5, 2500, true], // the defaults: 5 calls of 5 balls, 25 for 24
     [4, 2500, false], // 4 calls of 5 balls: 20 of 24
     [0, 2500, false],
-    [7, 3000, true], // 7 calls of 3 balls: 21 for 20
+    [7, 3000, true], // 7 calls of 4 balls: 28 for 20
   ])('%i calls a minute, a ball every %i ms: %s', (calls, intervalMs, covers) => {
     expect(coversEveryBall(calls, intervalMs)).toBe(covers);
   });

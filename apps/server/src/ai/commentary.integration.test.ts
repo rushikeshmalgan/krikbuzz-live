@@ -127,7 +127,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       {
         provider,
         // By default calls to spare: commentary's share is 70 a minute, so a call covers the
-        // smallest batch, 3 balls.
+        // smallest batch, 4 balls.
         limiter = createLlmLimiter({ perMinute: 100, perDay: 1000 }),
         timeoutMs,
       }: { provider: LlmProvider | null; limiter?: LlmLimiter; timeoutMs?: number },
@@ -183,51 +183,52 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         .sort((a, b) => (a ?? 0) - (b ?? 0));
     }
 
-    it('one call for a batch of 3: each template line is replaced, stored as "ai" and sent with its seq after the balls', async () => {
+    it('one call for a batch of 4: each template line is replaced, stored as "ai" and sent with its seq after the balls', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
-      const simulator = setUp('demo', [four, dot, one], { provider });
+      const simulator = setUp('demo', [four, dot, one, dot], { provider });
 
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
 
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3]), { timeout: 3000 });
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4]), { timeout: 3000 });
       expect(requests).toHaveLength(1);
-      expect(frames.slice(0, 3)).toMatchObject([
+      expect(frames.slice(0, 4)).toMatchObject([
         { type: 'ball', seq: 1, commentarySource: 'template' },
         { type: 'ball', seq: 2, commentarySource: 'template' },
         { type: 'ball', seq: 3, commentarySource: 'template' },
+        { type: 'ball', seq: 4, commentarySource: 'template' },
       ]);
-      expect(frames[3]).toEqual({
+      expect(frames[4]).toEqual({
         type: 'commentary',
         seq: 1,
         text: 'What a moment! A. Thornbury to K. Dhanraj, FOUR!',
         source: 'ai',
       });
-      expect(await sources()).toEqual(['ai', 'ai', 'ai']);
+      expect(await sources()).toEqual(['ai', 'ai', 'ai', 'ai']);
     });
 
-    it('waits for a batch: two balls make no call yet', async () => {
+    it('waits for a batch: three balls make no call yet', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
-      const simulator = setUp('demo', [four, six], { provider });
+      const simulator = setUp('demo', [four, six, four], { provider });
 
-      await ticks(simulator, 2);
+      await ticks(simulator, 3);
       await settle();
 
       expect(requests).toHaveLength(0);
-      expect(await sources()).toEqual(['template', 'template']);
+      expect(await sources()).toEqual(['template', 'template', 'template']);
     });
 
     it("gives the LLM each ball's facts under its seq, asks for JSON and caps the reply at 150 tokens", async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
-      const simulator = setUp('demo', [four, dot, dot], { provider });
+      const simulator = setUp('demo', [four, dot, dot, dot], { provider });
 
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
       await settle();
 
       const blocks = blocksOf(requests[0]);
-      expect(blocks.map((block) => block.seq)).toEqual([1, 2, 3]);
+      expect(blocks.map((block) => block.seq)).toEqual([1, 2, 3, 4]);
       expect(blocks[0]?.lines).toEqual([
         'Innings 1: India batting, Australia bowling.',
         'Ball 0.1.',
@@ -239,89 +240,89 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       expect(requests[0]?.system).toMatch(/JSON/);
     });
 
-    it('covers every ball while a fan watches: 9 balls, 3 calls, 9 AI lines', async () => {
+    it('covers every ball while a fan watches: 8 balls, 2 calls, 8 AI lines', async () => {
       watch('tiny');
       const { provider, requests } = echoingLlm();
       // India (1 over): wicket, four, six, then three dots, the last one ending the over and the
-      // innings: 10/1. Australia: six, four, then a single passes 10 and ends the match.
-      const simulator = setUp('tiny', [wicket, four, six, dot, dot, dot, six, four, one], {
+      // innings: 10/1. Australia: two sixes pass 10 and end the match.
+      const simulator = setUp('tiny', [wicket, four, six, dot, dot, dot, six, six], {
         provider,
       });
 
       // A batch at a time: in a test the next ball can come before the last call has stored its
       // lines, and then it waits for the next balls (as live, where 2.5 s separate the balls).
-      for (const upTo of [3, 6, 9]) {
-        await ticks(simulator, 3);
+      for (const upTo of [4, 8]) {
+        await ticks(simulator, 4);
         await vi.waitFor(() => expect(commentarySeqs()).toHaveLength(upTo), { timeout: 3000 });
       }
       await settle();
 
-      expect(commentarySeqs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(commentarySeqs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
       expect(requests.map((request) => blocksOf(request).map((block) => block.seq))).toEqual([
-        [1, 2, 3],
-        [4, 5, 6],
-        [7, 8, 9],
+        [1, 2, 3, 4],
+        [5, 6, 7, 8],
       ]);
-      expect(await sources('tiny')).toEqual(Array<string>(9).fill('ai'));
+      expect(await sources('tiny')).toEqual(Array<string>(8).fill('ai'));
     });
 
     it('tells the LLM which ball ends the over, even a dot', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
-      // Six dots in a 5-over match: the sixth ends the over, not the innings.
-      const simulator = setUp('demo', [dot, dot, dot, dot, dot, dot], { provider });
+      // Eight dots in a 5-over match: the sixth ends the over, not the innings.
+      const simulator = setUp('demo', [dot, dot, dot, dot, dot, dot, dot, dot], { provider });
 
-      await ticks(simulator, 3);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3]), { timeout: 3000 });
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4]), { timeout: 3000 });
+      await ticks(simulator, 4);
       await settle();
 
       const ends = requests.flatMap((request) =>
         blocksOf(request).map((block) => block.lines.includes('This ball ended over 1.')),
       );
-      expect(ends).toEqual([false, false, false, false, false, true]);
+      expect(ends).toEqual([false, false, false, false, false, true, false, false]);
     });
 
     it('asks only while at least one fan watches the match: balls bowled to nobody are not queued', async () => {
       watch('other'); // a fan of another match does not count
       const { provider, requests } = echoingLlm();
-      const simulator = setUp('demo', [four, four, four, four, four], { provider });
+      const simulator = setUp('demo', [four, four, four, four, four, four], { provider });
 
       await ticks(simulator, 2);
       watch('demo');
-      await ticks(simulator, 3);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([3, 4, 5]), { timeout: 3000 });
+      await ticks(simulator, 4);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([3, 4, 5, 6]), { timeout: 3000 });
       await settle();
 
       expect(requests).toHaveLength(1);
-      expect(await sources()).toEqual(['template', 'template', 'ai', 'ai', 'ai']);
+      expect(await sources()).toEqual(['template', 'template', 'ai', 'ai', 'ai', 'ai']);
     });
 
     it('stops asking when its share of the day is used up (2 of 3): templates only, and fans see nothing else', async () => {
       watch('demo');
       const { provider, requests } = echoingLlm();
-      const simulator = setUp('demo', [dot, one, dot, dot, one, dot, dot, one, dot], {
-        provider,
-        limiter: createLlmLimiter({ perMinute: 100, perDay: 3 }),
-      });
+      const simulator = setUp(
+        'demo',
+        [dot, one, dot, dot, one, dot, dot, one, dot, dot, one, dot],
+        { provider, limiter: createLlmLimiter({ perMinute: 100, perDay: 3 }) },
+      );
 
-      await ticks(simulator, 3);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3]), { timeout: 3000 });
-      await ticks(simulator, 6);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4, 5, 6]), {
+      await ticks(simulator, 4);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4]), { timeout: 3000 });
+      await ticks(simulator, 8);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]), {
         timeout: 3000,
       });
       await settle();
 
       expect(requests).toHaveLength(2);
       expect(await sources()).toEqual([
-        ...Array<string>(6).fill('ai'),
-        ...Array<string>(3).fill('template'),
+        ...Array<string>(8).fill('ai'),
+        ...Array<string>(4).fill('template'),
       ]);
-      // Balls 7 to 9 came with their template lines and nothing more: no commentary, no error.
-      expect(frames.filter((frame) => frame.type === 'commentary')).toHaveLength(6);
-      expect(frames.filter((frame) => frame.type === 'ball')).toHaveLength(9);
+      // Balls 9 to 12 came with their template lines and nothing more: no commentary, no error.
+      expect(frames.filter((frame) => frame.type === 'commentary')).toHaveLength(8);
+      expect(frames.filter((frame) => frame.type === 'ball')).toHaveLength(12);
     });
 
     it('over budget, big moments keep their place: at most 5 balls wait, and the oldest ordinary ball makes room', async () => {
@@ -388,27 +389,30 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         },
       };
       // As server.ts wires it: the provider every feature uses pauses them all after a 429.
-      const simulator = setUp('demo', [four, six, four, dot, dot, dot, one], {
+      const simulator = setUp('demo', [four, six, four, six, dot, dot, dot, dot, one], {
         provider: backOffOn429(provider, limiter),
         limiter,
       });
 
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
       await vi.waitFor(() => expect(errors).toHaveBeenCalled());
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
       time += 60_000;
       await ticks(simulator, 1);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([4, 5, 6, 7]), { timeout: 3000 });
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([5, 6, 7, 8, 9]), { timeout: 3000 });
       await settle();
 
       // The 429 call was not retried, and the balls bowled during the pause waited for the next.
       expect(calls).toBe(2);
-      expect(await sources()).toEqual(['template', 'template', 'template', 'ai', 'ai', 'ai', 'ai']);
+      expect(await sources()).toEqual([
+        ...Array<string>(4).fill('template'),
+        ...Array<string>(5).fill('ai'),
+      ]);
       expect(warnings.mock.calls.map((call) => String(call[0]))).toEqual([
         'LLM rate limit (LlmError HTTP_429): no LLM calls for 60 s',
       ]);
       expect(errors.mock.calls.map((call) => String(call[0]))).toEqual([
-        'AI commentary failed: LlmError HTTP_429; seqs 1 to 3 keep their template',
+        'AI commentary failed: LlmError HTTP_429; seqs 1 to 4 keep their template',
       ]);
     });
 
@@ -443,17 +447,17 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         watch('demo');
         const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const { provider, calls } = llmReplying(reply);
-        const simulator = setUp('demo', [four, dot, dot], { provider });
+        const simulator = setUp('demo', [four, dot, dot, dot], { provider });
 
-        await ticks(simulator, 3);
+        await ticks(simulator, 4);
         await vi.waitFor(() => expect(errors).toHaveBeenCalled());
         await settle();
 
         expect(calls()).toBe(1);
-        expect(frames.map((frame) => frame.type)).toEqual(['ball', 'ball', 'ball']);
-        expect(await sources()).toEqual(['template', 'template', 'template']);
+        expect(frames.map((frame) => frame.type)).toEqual(Array<string>(4).fill('ball'));
+        expect(await sources()).toEqual(Array<string>(4).fill('template'));
         expect(String(errors.mock.calls[0]?.[0])).toBe(
-          `AI commentary failed: ${label}; seqs 1 to 3 keep their template`,
+          `AI commentary failed: ${label}; seqs 1 to 4 keep their template`,
         );
       },
     );
@@ -462,31 +466,31 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       watch('demo');
       const { provider } = llmReplying(() =>
         Promise.resolve(
-          '```json\n{"1": "FOUR! Lovely.", "2": "Dot ball.", "3": "Another dot."}\n```',
+          '```json\n{"1": "FOUR! Lovely.", "2": "Dot ball.", "3": "Another dot.", "4": "Dot ball again."}\n```',
         ),
       );
-      const simulator = setUp('demo', [four, dot, dot], { provider });
+      const simulator = setUp('demo', [four, dot, dot, dot], { provider });
 
-      await ticks(simulator, 3);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3]), { timeout: 3000 });
+      await ticks(simulator, 4);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4]), { timeout: 3000 });
     });
 
     it('keeps the template lines when the LLM does not answer in time', async () => {
       watch('demo');
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const { provider, calls } = llmReplying(() => new Promise<string>(() => undefined));
-      const simulator = setUp('demo', [four, dot, dot], { provider, timeoutMs: 50 });
+      const simulator = setUp('demo', [four, dot, dot, dot], { provider, timeoutMs: 50 });
 
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
       await new Promise((resolve) => setTimeout(resolve, 100));
       await settle();
 
       expect(calls()).toBe(1);
-      expect(frames.map((frame) => frame.type)).toEqual(['ball', 'ball', 'ball']);
-      expect(await sources()).toEqual(['template', 'template', 'template']);
+      expect(frames.map((frame) => frame.type)).toEqual(Array<string>(4).fill('ball'));
+      expect(await sources()).toEqual(Array<string>(4).fill('template'));
     });
 
-    // Ball 2 is a dot: A. Thornbury to K. Dhanraj, 4/0 after 0.2 overs. Ball 3 is another dot.
+    // Ball 2 is a dot: A. Thornbury to K. Dhanraj, 4/0 after 0.2 overs. Balls 3 and 4 are dots too.
     it.each([
       ['a number its ball does not have', 'India race to 500 runs!'],
       ["the score after a later ball (ball 3's overs)", 'Still 4/0 after 0.3 overs.'],
@@ -502,16 +506,16 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         watch('demo');
         const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const { provider, requests } = echoingLlm({ 2: line });
-        const simulator = setUp('demo', [four, dot, dot], { provider });
+        const simulator = setUp('demo', [four, dot, dot, dot], { provider });
 
-        await ticks(simulator, 3);
-        await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 3]), { timeout: 3000 });
+        await ticks(simulator, 4);
+        await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 3, 4]), { timeout: 3000 });
         await settle();
 
         expect(requests).toHaveLength(1);
-        expect(await sources()).toEqual(['ai', 'template', 'ai']);
+        expect(await sources()).toEqual(['ai', 'template', 'ai', 'ai']);
         expect(warnings.mock.calls.map((call) => String(call[0]))).toEqual([
-          'AI commentary: 1 of 3 lines rejected (not grounded in their ball); those balls keep their template',
+          'AI commentary: 1 of 4 lines rejected (not grounded in their ball); those balls keep their template',
         ]);
       },
     );
@@ -528,21 +532,25 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
             answers.push(resolve);
           }),
       };
-      const simulator = setUp('demo', [four, dot, dot, dot, dot, dot, one], { provider });
+      const simulator = setUp('demo', [four, dot, dot, dot, dot, dot, dot, dot, one], {
+        provider,
+      });
 
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
       // The ticks have returned and the fan has the balls, with their template lines, but the
       // LLM has not answered yet.
       expect(answers).toHaveLength(1);
-      expect(frames.map((frame) => frame.type)).toEqual(['ball', 'ball', 'ball']);
+      expect(frames.map((frame) => frame.type)).toEqual(Array<string>(4).fill('ball'));
       // The next balls don't wait for it either, and start no second call.
-      await ticks(simulator, 3);
-      expect(frames.map((frame) => frame.type)).toEqual(Array<string>(6).fill('ball'));
+      await ticks(simulator, 4);
+      expect(frames.map((frame) => frame.type)).toEqual(Array<string>(8).fill('ball'));
       expect(answers).toHaveLength(1);
 
-      answers[0]?.('{"1": "FOUR! Lovely shot.", "2": "Dot ball.", "3": "Another dot."}');
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3]), { timeout: 3000 });
-      // The next ball finds 4 waiting with it: one call for 4 to 7 (afterEach cancels it).
+      answers[0]?.(
+        '{"1": "FOUR! Lovely shot.", "2": "Dot ball.", "3": "Another dot.", "4": "Dot ball again."}',
+      );
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4]), { timeout: 3000 });
+      // The next ball finds 5 to 8 waiting with it: one call for 5 to 9 (afterEach cancels it).
       await ticks(simulator, 1);
       expect(answers).toHaveLength(2);
     });
@@ -564,8 +572,8 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       watch('demo');
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const { provider, calls } = llmReplying(() => new Promise<string>(() => undefined));
-      const simulator = setUp('demo', [four, dot, dot], { provider });
-      await ticks(simulator, 3);
+      const simulator = setUp('demo', [four, dot, dot, dot], { provider });
+      await ticks(simulator, 4);
       expect(calls()).toBe(1);
 
       const started = Date.now();
@@ -573,7 +581,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
 
       // Well under the 5 s timeout: the call was cancelled, not waited out.
       expect(Date.now() - started).toBeLessThan(1000);
-      expect(await sources()).toEqual(['template', 'template', 'template']);
+      expect(await sources()).toEqual(Array<string>(4).fill('template'));
     });
 
     it('counts the balls watched, the AI lines, the calls and the failures', async () => {
@@ -589,17 +597,17 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
             : echo.provider.complete(request, signal);
         },
       };
-      const simulator = setUp('demo', [four, dot, dot, one, dot, dot], { provider });
+      const simulator = setUp('demo', [four, dot, dot, dot, one, dot, dot, dot], { provider });
 
-      await ticks(simulator, 3);
-      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3]), { timeout: 3000 });
-      await ticks(simulator, 3);
+      await ticks(simulator, 4);
+      await vi.waitFor(() => expect(commentarySeqs()).toEqual([1, 2, 3, 4]), { timeout: 3000 });
+      await ticks(simulator, 4);
       await vi.waitFor(() => expect(errors).toHaveBeenCalled());
       await settle();
 
       expect(commentator?.stats()).toEqual({
-        watched: 6,
-        aiLines: 3,
+        watched: 8,
+        aiLines: 4,
         calls: 2,
         failedCalls: 1,
         rejectedLines: 0,
