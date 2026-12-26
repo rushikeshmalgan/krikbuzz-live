@@ -1108,7 +1108,9 @@ body:has(.auth-sheet[open]) {
   font-size: var(--size-sm);
   margin-bottom: var(--space-3);
 }
-.ask-composer {
+/* The form is also a .chat-composer, whose padding and top rule come later in this file. Two
+   classes win over that one, so the box lines up with the intro instead of being indented twice. */
+.chat-composer.ask-composer {
   padding: 0;
   border-top: 0;
   background: var(--clear);
