@@ -268,6 +268,17 @@ header h1 svg {
   background: var(--accent);
 }
 
+/* The viewer count after the word: "LIVE · 12". A muted number in the number font, with
+   tabular digits, so a new count never jostles the header. */
+.live-mark .viewers {
+  color: var(--muted);
+  font-family: var(--number-font);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .live-mark[data-paused='true'] {
   color: var(--muted);
 }

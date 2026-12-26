@@ -387,6 +387,15 @@ export default function HomePage() {
             {match && !error && banner !== reconnecting && (
               <span className="live-mark" data-paused={stopped}>
                 {stopped ? 'Paused' : 'Live'}
+                {feed.viewers !== null && (
+                  // The open sockets watching (server "viewers" messages); null while this page
+                  // is disconnected. aria-live off: a count that changes every few seconds is
+                  // not worth announcing. Heard as "Live, 12 watching".
+                  <span className="viewers" aria-live="off">
+                    <span aria-hidden="true">·</span> {feed.viewers}
+                    <span className="sr-only"> watching</span>
+                  </span>
+                )}
               </span>
             )}
             <ThemeToggle />
