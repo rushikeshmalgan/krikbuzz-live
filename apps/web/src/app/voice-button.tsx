@@ -80,14 +80,8 @@ export function VoiceButton({ disabled, onText, onProblem }: VoiceButtonProps) {
       disabled={disabled}
       onClick={toggle}
     >
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      >
+      {/* The shared line of every icon (.icon in globals.css). */}
+      <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">
         <rect x="9" y="3" width="6" height="11" rx="3" />
         <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
       </svg>

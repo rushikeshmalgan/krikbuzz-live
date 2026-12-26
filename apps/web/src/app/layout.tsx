@@ -3,17 +3,21 @@ import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
 import './globals.css';
 
-const inter = localFont({
-  src: './fonts/inter.woff2',
+// Archivo is variable in weight and width: the score uses it expanded and heavy, the interface
+// at normal width. The font-stretch range lets CSS `font-stretch` reach the width axis.
+const archivo = localFont({
+  src: './fonts/archivo-variable.woff2',
   weight: '100 900',
-  variable: '--font-inter',
+  declarations: [{ prop: 'font-stretch', value: '62% 125%' }],
+  variable: '--font-archivo',
 });
-const barlow = localFont({
+// Monospaced numbers (overs, rates, the ball strip) keep their width as they change.
+const plexMono = localFont({
   src: [
-    { path: './fonts/barlow-condensed-600.woff2', weight: '600' },
-    { path: './fonts/barlow-condensed-700.woff2', weight: '700' },
+    { path: './fonts/ibm-plex-mono-400.woff2', weight: '400' },
+    { path: './fonts/ibm-plex-mono-600.woff2', weight: '600' },
   ],
-  variable: '--font-barlow',
+  variable: '--font-plex-mono',
 });
 
 export const metadata: Metadata = {
@@ -33,7 +37,7 @@ const themeScript = `(() => {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${barlow.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${archivo.variable} ${plexMono.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

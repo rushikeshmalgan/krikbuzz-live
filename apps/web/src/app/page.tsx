@@ -1,15 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useAccount } from './account';
 import { isAdmin } from './admin';
 import { AdminBar } from './admin-bar';
 import { Ask, useAsk } from './ask';
 import { AuthSheet } from './auth-sheet';
+import { chipKind } from './ball-chip';
 import { breakNotice } from './break-notice';
 import { Chat, useChatCooldown } from './chat';
 import { initialFeed, reconnecting, subscribe } from './feed';
-import { Brand, TabIcon, TeamFlag } from './icons';
+import { Brand, TabIcon, TeamFlag, ThemeIcon } from './icons';
 import {
   type Ball,
   type Match,
@@ -22,9 +24,12 @@ import {
 } from './match';
 import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
+import { rollDigits } from './score-roll';
 import { Stadium } from './stadium';
+import { browserTransitionEnv, crossFade, switchTheme } from './view-transitions';
 
 const tabs = ['Live', 'Predict', 'Chat', 'Ask'] as const;
+type Moment = ReturnType<typeof highlight>;
 type Tab = (typeof tabs)[number];
 
 // The time, once a second while `active` (a break's countdown); null until the first tick.
@@ -44,31 +49,22 @@ function useNow(active: boolean) {
 }
 
 function ThemeToggle() {
-  function toggle() {
-    const root = document.documentElement;
-    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    root.dataset.theme = next;
-    try {
-      localStorage.setItem('krikbuzz.theme', next);
-    } catch {
-      // The selection still applies to this page.
-    }
+  // The reveal starts from the button's centre, also when Enter or Space pressed it.
+  function toggle(event: MouseEvent<HTMLButtonElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const origin = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    switchTheme(origin, browserTransitionEnv());
   }
 
   return (
     <button type="button" className="theme-toggle" onClick={toggle}>
       <span className="to-dark" title="Switch to dark mode">
         <span className="sr-only">Switch to dark mode</span>
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2Z" />
-        </svg>
+        <ThemeIcon to="dark" />
       </span>
       <span className="to-light" title="Switch to light mode">
         <span className="sr-only">Switch to light mode</span>
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5" />
-        </svg>
+        <ThemeIcon to="light" />
       </span>
     </button>
   );
@@ -91,58 +87,118 @@ function Score({ match, balls, compact }: { match: Match; balls: Ball[]; compact
       <div className="team">
         <TeamFlag name={team} />
         {compact ? (
-          // aria-label is ignored on a plain span: the full name is read instead of "IND".
-          <>
-            <span aria-hidden="true">{team.slice(0, 3).toUpperCase()}</span>
-            <span className="sr-only">{team}</span>
-          </>
+          <span className="side">
+            <Short text={team.slice(0, 3)} full={team} />
+          </span>
         ) : (
           <>
-            {team} <span>vs {opponent}</span>
+            <span className="side">{team}</span> <span className="opponent">v {opponent}</span>
           </>
         )}
       </div>
       {/* Not a live region: the score changes every ball, so it is read on request; the
           Announcer reads wickets and the end of each over. "27 for 2", not "27 slash 2". */}
       <div className="figures">
-        <strong>
-          <span aria-hidden="true">
-            {runs}/{wickets}
-          </span>
-          <span className="sr-only">
-            {runs} for {wickets}
-          </span>
-        </strong>
+        <Figures seq={last.seq} runs={runs} wickets={wickets} moment={highlight(last)} />
+        <span className="sr-only">
+          {runs} for {wickets}
+        </span>
         <span className="overs">
           <b>{overs}</b> <span aria-hidden="true">ov</span>
           <span className="sr-only">overs</span>
         </span>
       </div>
-      {target && (
-        <p className="chase">
-          {!compact && 'Need '}
-          <b>{target.needed}</b> off <b>{target.remaining}</b>
-          {!compact && (target.remaining === 1 ? ' ball' : ' balls')}
-        </p>
-      )}
-      {!compact && (
-        <div className="rates">
+      {!compact ? (
+        <p className="rates">
           <span>
-            Run rate <b>{runRate?.toFixed(2) ?? '–'}</b>
+            <Short text="RR" full="Run rate" /> <b>{runRate?.toFixed(2) ?? '–'}</b>
           </span>
           {target && (
-            <span>
-              Required rate <b>{target.requiredRate.toFixed(2)}</b>
-            </span>
+            <>
+              <span>
+                Need <b>{target.needed}</b> off <b>{target.remaining}</b>
+              </span>
+              <span>
+                <Short text="RRR" full="Required rate" /> <b>{target.requiredRate.toFixed(2)}</b>
+              </span>
+            </>
           )}
-        </div>
+        </p>
+      ) : (
+        target && (
+          <p className="chase">
+            <b>{target.needed}</b> off <b>{target.remaining}</b>
+          </p>
+        )
       )}
     </section>
   );
 }
 
+// Seen on screen, heard in full.
+function Short({ text, full }: { text: string; full: string }) {
+  return (
+    <>
+      <span aria-hidden="true">{text}</span>
+      <span className="sr-only">{full}</span>
+    </>
+  );
+}
+
+// The latest ball's score. A new ball rolls the digits that changed and marks a wicket or a
+// boundary, but only for balls that arrive while the score is on screen: opening the tab or
+// loading the page shows the score still. The key remounts the score for every ball, which
+// restarts the CSS animations even when two wickets fall in a row.
+function Figures(props: { seq: number; runs: number; wickets: number; moment: Moment }) {
+  const { seq, runs, wickets, moment } = props;
+  const [seen, setSeen] = useState<{
+    seq: number;
+    runs: number;
+    wickets: number;
+    before: { runs: number; wickets: number } | null;
+  }>({ seq, runs, wickets, before: null });
+  // React's pattern for "information from previous renders": set state while rendering.
+  if (seen.seq !== seq) {
+    setSeen({ seq, runs, wickets, before: { runs: seen.runs, wickets: seen.wickets } });
+  }
+  const { before } = seen;
+
+  return (
+    <strong
+      className="score"
+      key={seq}
+      aria-hidden="true"
+      data-moment={(before && moment) || undefined}
+    >
+      <Digits before={before && String(before.runs)} value={String(runs)} />/
+      <Digits before={before && String(before.wickets)} value={String(wickets)} />
+    </strong>
+  );
+}
+
+function Digits({ before, value }: { before: string | null; value: string }) {
+  return rollDigits(before, value).map(({ char, from }, index) => (
+    <span key={index} className={from === null ? 'digit' : 'digit roll'}>
+      {from !== null && (
+        <span className="was" aria-hidden="true">
+          {from}
+        </span>
+      )}
+      {char}
+    </span>
+  ));
+}
+
+// The newest ball when a list first showed: later balls animate in, earlier ones stay still,
+// so opening the tab or loading the page doesn't replay the whole over.
+function useShownFrom(balls: Ball[]) {
+  const [seq] = useState(() => balls.at(-1)?.seq ?? 0);
+  return seq;
+}
+
 function Over({ balls }: { balls: Ball[] }) {
   const { deliveries, empty, runs } = thisOver(balls);
+  const shownFrom = useShownFrom(balls);
   return (
     <section className="over" aria-labelledby="over-title">
       <div className="over-heading">
@@ -155,6 +211,8 @@ function Over({ balls }: { balls: Ball[] }) {
         {deliveries.map((ball) => (
           <li
             key={ball.seq}
+            className={ball.seq > shownFrom ? 'arrived' : undefined}
+            data-kind={chipKind(ball)}
             data-event={highlight(ball)}
             data-extra={ball.extraType}
             data-legal={ball.legal}
@@ -184,6 +242,11 @@ function Announcer({ match, balls }: { match: Match; balls: Ball[] }) {
 }
 
 function Commentary({ balls }: { balls: Ball[] }) {
+  const shownFrom = useShownFrom(balls);
+  // AI lines already there when the list first showed stay still; a later one shimmers in.
+  const [aiAtStart] = useState(
+    () => new Set(balls.filter((ball) => ball.commentarySource === 'ai').map((ball) => ball.seq)),
+  );
   return (
     <section className="commentary" aria-labelledby="commentary-title">
       <h2 id="commentary-title">Commentary</h2>
@@ -191,11 +254,20 @@ function Commentary({ balls }: { balls: Ball[] }) {
         {balls.toReversed().map((ball) => {
           const tag = highlight(ball);
           return (
-            <li key={ball.seq}>
+            <li key={ball.seq} className={ball.seq > shownFrom ? 'arrived' : undefined}>
               <b className="position">
                 {ball.over - 1}.{ball.ballInOver}
               </b>
-              <p>
+              {/* The key swaps the paragraph when the AI line replaces the template one, in
+                  place: the list keeps its order and length. */}
+              <p
+                key={ball.commentarySource ?? 'none'}
+                className={
+                  ball.commentarySource === 'ai' && !aiAtStart.has(ball.seq)
+                    ? 'ai-arrived'
+                    : undefined
+                }
+              >
                 {tag && (
                   <span className="tag" data-event={tag}>
                     {tag}
@@ -269,11 +341,14 @@ export default function HomePage() {
 
   useEffect(() => subscribe(setFeed), [attempt]);
   useEffect(() => {
-    function switchTab() {
+    function show() {
       setTab(tabs.find((item) => location.hash === '#' + item.toLowerCase()) ?? 'Live');
       window.scrollTo(0, 0);
     }
-    switchTab();
+    // A tab picked later cross-fades. flushSync renders the new tab inside the view
+    // transition's update, so the browser captures it as the incoming page.
+    const switchTab = () => crossFade(() => flushSync(show), browserTransitionEnv());
+    show();
     window.addEventListener('hashchange', switchTab);
     return () => window.removeEventListener('hashchange', switchTab);
   }, []);
@@ -308,16 +383,10 @@ export default function HomePage() {
             Krikbuzz
           </h1>
           <div className="live-actions">
+            {/* Hidden while the feed is down: the Reconnecting banner says why. */}
             {match && !error && banner !== reconnecting && (
-              <span className={stopped ? 'pill paused' : 'pill'}>
-                {/* Its own element so phones can show the dot alone (globals.css). */}
-                <span className="pill-label">{stopped ? 'Paused' : 'Live'}</span>
-              </span>
-            )}
-            {match && !error && banner !== reconnecting && feed.viewers !== null && (
-              // aria-live off: a count that changes every few seconds is not worth announcing.
-              <span className="watching" aria-live="off">
-                {feed.viewers} watching
+              <span className="live-mark" data-paused={stopped}>
+                {stopped ? 'Paused' : 'Live'}
               </span>
             )}
             <ThemeToggle />
