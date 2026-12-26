@@ -102,6 +102,15 @@ export function highlight(ball: Ball) {
   return null;
 }
 
+// The ball a delivery is bowled on, as a scorer writes it: "3.1" is the first ball of the fourth
+// over. ballInOver counts legal balls, this one included only if it is legal, so a wide or a
+// no-ball is bowled on the next legal ball's number: the legal count + 1, at most 6. A wide before
+// the first legal ball is "3.1", not "3.0".
+export function ballNumber(ball: Pick<Ball, 'over' | 'ballInOver' | 'legal'>) {
+  const legalBefore = ball.legal ? ball.ballInOver - 1 : ball.ballInOver;
+  return `${ball.over - 1}.${Math.min(legalBefore + 1, BALLS_PER_OVER)}`;
+}
+
 export function deliveryLabel(ball: Ball) {
   if (ball.wicket) return 'W';
   switch (ball.extraType) {

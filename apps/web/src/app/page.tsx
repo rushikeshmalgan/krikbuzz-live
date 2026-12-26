@@ -15,6 +15,7 @@ import { Brand, TabIcon, TeamFlag, ThemeIcon } from './icons';
 import {
   type Ball,
   type Match,
+  ballNumber,
   chase,
   deliveryLabel,
   deliveryWords,
@@ -256,9 +257,7 @@ function Commentary({ balls }: { balls: Ball[] }) {
           const tag = highlight(ball);
           return (
             <li key={ball.seq} className={ball.seq > shownFrom ? 'arrived' : undefined}>
-              <b className="position">
-                {ball.over - 1}.{ball.ballInOver}
-              </b>
+              <b className="position">{ballNumber(ball)}</b>
               {/* The key swaps the paragraph when the AI line replaces the template one, in
                   place: the list keeps its order and length. */}
               <p

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   appendBalls,
   type Ball,
+  ballNumber,
   chase,
   deliveryLabel,
   deliveryWords,
@@ -44,6 +45,23 @@ const wide = ball(51, {
   extras: 1,
   extraType: 'wide',
   score: { runs: 41, wickets: 1, overs: '3.2', runRate: 12.3 },
+});
+
+// ballInOver counts legal balls: an extra carries the count before it, a legal ball its own.
+it('labels a wide before the first legal ball with the ball it is bowled on, 3.1', () => {
+  expect(ballNumber({ over: 4, ballInOver: 0, legal: false })).toBe('3.1');
+  expect(ballNumber({ over: 4, ballInOver: 1, legal: true })).toBe('3.1');
+});
+
+it('labels a wide after two legal balls 3.3, the same as the legal ball that follows', () => {
+  expect(ballNumber({ over: 4, ballInOver: 2, legal: false })).toBe('3.3');
+  expect(ballNumber({ over: 4, ballInOver: 3, legal: true })).toBe('3.3');
+});
+
+it('labels a no-ball on the sixth ball 3.6 and never goes past 6', () => {
+  expect(ballNumber({ over: 4, ballInOver: 5, legal: false })).toBe('3.6');
+  expect(ballNumber({ over: 4, ballInOver: 6, legal: true })).toBe('3.6');
+  expect(ballNumber({ over: 4, ballInOver: 6, legal: false })).toBe('3.6');
 });
 
 it('uses the final first-innings total plus one and counts only legal balls', () => {
