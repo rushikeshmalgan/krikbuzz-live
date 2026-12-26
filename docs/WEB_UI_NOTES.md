@@ -2,15 +2,19 @@
 
 ## 1. Summary
 
-- The Next.js page at `/` follows match `demo` in a mobile layout capped at 480px with light and dark themes.
-- Live shows the score, chase, current over and newest-first commentary.
+- The Next.js page at `/` follows match `demo` in a mobile layout capped at 520px, with separate day and night themes (since the 26 Dec redesign merge).
+- Live shows the score (rolling digits), chase, current over (ball chips) and newest-first commentary. The header's live mark carries the viewer count ("LIVE · 12").
 - Fans can sign up, sign in and sign out. Guests can still follow the match, rankings and chat.
-- Predict offers the next unstarted over, personal results and a live leaderboard. Chat shows the latest 50 messages.
-- All three tabs share one socket. Reconnects rely on ordered server replay for missed balls.
+- Predict offers the next unstarted over, personal results and a live leaderboard. Chat shows the latest 50 messages. Ask answers questions about the match, also by voice where the browser has speech recognition.
+- An admin sees Start, Stop and Reset on Live (the admin bar). Fans never see it; the server checks the role.
+- All four tabs share one socket. Reconnects rely on ordered server replay for missed balls.
 
 ## 2. Change log
 
-- 2026-12-24 · `HEAD` · Added a per-fan `replay_done` marker and used its count for the recovery banner so paused play and clock differences cannot skew the result. Updated the API spec and replay tests. Formatted the stadium SVG component from main to pass repository lint.
+- 2026-12-26 · `HEAD` · Claude Code merged the redesign (`ui-redesign` at `485d6a0`, PR #6) into main, resolved locally, and brought back the viewer count in the live mark. Main's Ask tab, voice Ask, accessibility pass and admin bar are kept, with their CSS moved to the redesign's tokens (the merge commit lists the mapping). `49c84f0` (web-ui only: skip buffered balls at or below the replay cursor) is not included: `feed.ts` already drops a ball it has (`feed.test.ts`, "uses REST only at startup"). On the server, a delayed broadcast can still add one to `replay_done.count` in that race.
+- 2026-12-25 · main · Built on main by Claude Code, not on web-ui: the Ask tab (`ask.tsx`, `ask-client.ts`), the accessibility pass (`latestAnnouncement`, spoken scores, `chatNotice`), voice Ask (`voice.ts`, `voice-button.tsx`) and the admin bar (`admin.ts`, `admin-bar.tsx`).
+- 2026-12-25 · `485d6a0` · The redesign on `ui-redesign`, nine commits from `69039ee`: Archivo and IBM Plex Mono, separate day and night themes with fewer cards, a circular theme reveal, rolling score digits and moments, ball chips, commentary and tab motion, a small-caps live mark with a pulsing dot, one line for every icon and a line-only stadium.
+- 2026-12-24 · `c4f9ef1` · Added a per-fan `replay_done` marker and used its count for the recovery banner so paused play and clock differences cannot skew the result. Updated the API spec and replay tests. Formatted the stadium SVG component from main to pass repository lint.
 - 2026-12-24 · `6e51bd0` · Synced with `9ef0178` after PR #4 put the web replay client on main. The application files were identical.
 - 2026-12-24 · `c20fe4c` · Merged `origin/main` at `b8c848a` to test against server replay, performance fixes, AI on every ball and the daytime stadium illustration.
 - 2026-12-24 · `755d9c8` · Removed reconnect GETs now that the server replays missed balls. Count unique recovered deliveries and apply AI lines only to balls already present.
@@ -30,7 +34,16 @@ A commit cannot store its own literal hash. Before the next edit, replace `HEAD`
 
 Paths relative to `apps/web/`.
 
-- `src/app/page.tsx` — Tabs, theme switch, Live display, Retry and shared account, feed, chat cooldown and pick history.
+- `src/app/page.tsx` — Tabs, theme switch, Live display (score, live mark with the viewer count, Announcer, admin bar, over, commentary), Retry and shared account, feed, chat cooldown and pick history.
+- `src/app/view-transitions.ts` — The theme reveal (a circle from the toggle's centre) and the tab cross-fade, with View Transitions where supported; both change at once without support or under reduced motion. Tests: `view-transitions.test.ts`.
+- `src/app/score-roll.ts` — Which score digits changed, so only those roll. Tests: `score-roll.test.ts`.
+- `src/app/ball-chip.ts` — A delivery's chip kind in the over strip (dot, run, four, six, wicket, extra). Tests: `ball-chip.test.ts`.
+- `src/app/ask.tsx`, `src/app/ask-client.ts` — The Ask tab: question box, suggestions, answer cards, waits and errors. Tests: `ask-client.test.ts`.
+- `src/app/voice.ts`, `src/app/voice-button.tsx` — Voice Ask: the browser's speech recognition fills the question box. Tests: `voice.test.ts`.
+- `src/app/admin.ts`, `src/app/admin-bar.tsx` — The admin bar: Start, Stop, Reset with `POST /api/matches/demo/simulate`, confirms for Stop and Reset. Tests: `admin.test.ts`.
+- `src/app/break-notice.ts` — The countdown during a break between innings or matches. Tests: `break-notice.test.ts`.
+- `src/app/single-flight.ts` — One request at a time for a repeated action. Tests: `single-flight.test.ts`.
+- `src/app/no-raw-html.test.ts` — Fails if any file renders raw HTML.
 - `src/app/api.ts` — JSON requests, Bearer header, timeout, 401 notification and structured errors.
 - `src/app/account.ts` — Restore, save and clear the session and open the sheet on 401.
 - `src/app/auth-sheet.tsx` — Modal signup and login forms, validation, focus and cancellation.
@@ -51,11 +64,10 @@ Paths relative to `apps/web/`.
 - `src/app/globals.css` — Edit the first `:root` block for both palettes, stadium colours, typography, spacing, sizes and radii. Each `light-dark()` pair lists day first.
 - `src/app/icons.tsx` — Inline SVG brand, tab icons and India/Australia flags.
 - `src/app/stadium.tsx` — Replaces `src/app/stadium.svg`. The inline stadium illustration uses theme variables for its palette.
-- `src/app/fonts/barlow-condensed-600.woff2` — Semibold numbers.
-- `src/app/fonts/barlow-condensed-700.woff2` — Bold score and numbers.
-- `src/app/fonts/barlow-condensed-OFL.txt` — Barlow font licence.
-- `src/app/fonts/inter.woff2` — Variable Inter for interface text.
-- `src/app/fonts/inter-OFL.txt` — Inter font licence.
+- `src/app/fonts/archivo-variable.woff2` — Archivo, variable in weight and width: words and the score (expanded and heavy).
+- `src/app/fonts/archivo-OFL.txt` — Archivo font licence.
+- `src/app/fonts/ibm-plex-mono-400.woff2`, `src/app/fonts/ibm-plex-mono-600.woff2` — IBM Plex Mono for every other number (overs, rates, the viewer count).
+- `src/app/fonts/ibm-plex-mono-OFL.txt` — IBM Plex Mono font licence.
 - `next.config.ts` — Selects the build TypeScript config for production and keeps the default for development.
 - `tsconfig.build.json` — Inherits the web compiler options and excludes the test files matched by Vitest.
 - `vitest.config.mts` — Removed `passWithNoTests` so missing tests fail the run.
@@ -79,7 +91,9 @@ Ball = { seq, matchId, cycle, innings, over, ballInOver, legal, runs, extras, ex
          wicket, batter, bowler, score: { runs, wickets, overs, runRate },
          commentary, commentarySource, createdAt }
 { type: "ball", ...Ball, sentAt }
-{ type: "replay_done", count }
+{ type: "replay_done", count, gap? }          gap: retention deleted balls the fan missed
+{ type: "match_status", status, resumesAt }
+{ type: "viewers", matchId, count }           also `viewers` in GET /api/matches
 { type: "commentary", seq, text, source: "ai" }
 { type: "chat", id, user: { id, name }, text, createdAt }
 { type: "over_scored", innings, over, runs, bucket }
@@ -143,9 +157,9 @@ There is no personal predictions GET. Keep the last ten accepted picks per fan i
 
 ## 7. Dependencies and config
 
-No packages added. The app uses React, TypeScript and plain CSS. Next loads Inter and Barlow Condensed (600/700) from local WOFF2 files. The icons, flags and stadium are local SVGs.
+No packages added. The app uses React, TypeScript and plain CSS. Next loads Archivo (variable weight and width) and IBM Plex Mono (400/600) from local WOFF2 files (`layout.tsx`, `next/font/local`). The icons, flags and stadium are local SVGs drawn with one line style (`.icon`).
 
-At page load, use `krikbuzz.theme` in localStorage if it is `light` or `dark`. Otherwise read the device preference. The moon or sun button updates the root `data-theme` and saves the preference on this browser. If storage is blocked, the choice lasts until reload.
+At page load, use `krikbuzz.theme` in localStorage if it is `light` or `dark`. Otherwise read the device preference. The moon or sun button updates the root `data-theme` and saves the preference on this browser; where View Transitions exist and motion is allowed, the new theme spreads in a circle from the button. If storage is blocked, the choice lasts until reload.
 
 Set `NEXT_PUBLIC_API_URL` (API base) and `NEXT_PUBLIC_WS_URL` (socket URL ending in `/ws`) before dev or build. The client adds `/ws` for a root socket path. Use `apps/web/.env.local` locally.
 
@@ -163,7 +177,7 @@ npm run lint -w @krikbuzz/web
 npm run build -w @krikbuzz/web
 ```
 
-Expect 37 tests across five web files, clean type and lint checks, and a successful production build with `/` prerendered.
+Expect 107 tests across 14 web files (26 Dec), clean type and lint checks, and a successful production build with `/` prerendered.
 
 For both workspaces, point `TEST_DATABASE_URL` at an empty, disposable local test database. The integration tests clear tables. Run the following from the root.
 
