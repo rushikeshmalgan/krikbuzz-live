@@ -13,6 +13,11 @@ import { errorHandler, notFound } from './http/errors.js';
 import { logProxyChain } from './http/proxy-chain.js';
 import { serveWebApp } from './http/web-app.js';
 import { createMatchesRouter } from './matches/routes.js';
+import {
+  createLeaderboardCache,
+  leaderboardFor,
+  type LeaderboardCache,
+} from './predictions/leaderboard.js';
 import { createPredictionsRouter } from './predictions/routes.js';
 import type { Hub } from './realtime/hub.js';
 import { summaryStatusMessage } from './realtime/match-status.js';
@@ -30,6 +35,9 @@ export interface AppDependencies {
   // The web app's static export to serve after the API (http/web-app.ts), or null for the API
   // alone. index.ts passes it when the web app is built; tests leave it out.
   webDir?: string | null;
+  // GET /leaderboard's board in memory. server.ts passes the one its scored-over listener
+  // clears; the default (an app on its own, in tests) has no simulator, so nothing changes it.
+  leaderboard?: LeaderboardCache;
 }
 
 // Builds the Express application: routes and middleware only.
@@ -46,6 +54,7 @@ export function createApp({
     limiter: createLlmLimiter({ perMinute: 0, perDay: 0 }),
   }),
   webDir = null,
+  leaderboard = createLeaderboardCache((matchId) => leaderboardFor(pool, matchId)),
 }: AppDependencies): Express {
   const app = express();
 
@@ -88,7 +97,10 @@ export function createApp({
       },
     }),
   );
-  app.use('/api/matches', createPredictionsRouter({ pool, jwtSecret: config.jwtSecret }));
+  app.use(
+    '/api/matches',
+    createPredictionsRouter({ pool, jwtSecret: config.jwtSecret, leaderboard }),
+  );
   app.use('/api/matches', createChatRouter({ pool, jwtSecret: config.jwtSecret, hub, moderator }));
   app.use('/api/matches', createAskRouter({ jwtSecret: config.jwtSecret, asker }));
 

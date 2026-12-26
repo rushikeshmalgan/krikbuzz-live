@@ -1,6 +1,7 @@
 // The leaderboard (FR-LB-01): every fan with a scored prediction, by total points over all
 // cycles of the match, top 50. GET /api/matches/:id/leaderboard and the live "leaderboard"
-// message after each scored over both use leaderboardFor, so the two can never differ.
+// message after each scored over both read it through one LeaderboardCache (server.ts), so the
+// two can never differ.
 import type { Pool } from 'pg';
 
 export interface LeaderboardEntry {
@@ -77,4 +78,57 @@ export async function leaderboardFor(
       close: row.close,
     })),
   );
+}
+
+// The leaderboard of each match kept in memory (26 Dec), so GET /leaderboard reads the database
+// once per scored over instead of once per request. Exact, not a time-based cache: points
+// change only when the simulator scores an over (score-over.ts sets predictions.points), and
+// live.ts calls overScored after that over's COMMIT, before over_scored goes out. A new
+// prediction has no points yet, and a reset changes none. (A change written straight to the
+// table, by hand, shows after the next scored over.)
+// - One read at a time per match: gets that arrive together share it (the promise is kept).
+// - A read that began before overScored is dropped from the map, so it can't outlive it.
+// - An unknown match (null) and a failed read are not kept: the next get reads again, and
+//   made-up match ids can't fill the map.
+export interface LeaderboardCache {
+  get(matchId: string): Promise<LeaderboardEntry[] | null>;
+  // An over of this match was scored and committed: the next get reads the database again.
+  overScored(matchId: string): void;
+}
+
+export function createLeaderboardCache(
+  load: (matchId: string) => Promise<LeaderboardEntry[] | null>,
+): LeaderboardCache {
+  const kept = new Map<string, Promise<LeaderboardEntry[] | null>>();
+  // Only if it is still the read kept for that match (overScored may have replaced it).
+  function forget(matchId: string, read: Promise<LeaderboardEntry[] | null>): void {
+    if (kept.get(matchId) === read) {
+      kept.delete(matchId);
+    }
+  }
+  return {
+    get(matchId) {
+      const known = kept.get(matchId);
+      if (known !== undefined) {
+        return known;
+      }
+      const read = load(matchId);
+      kept.set(matchId, read);
+      // Handles the rejection for the map only; the caller still gets the error from `read`.
+      read.then(
+        (leaderboard) => {
+          if (leaderboard === null) {
+            forget(matchId, read);
+          }
+        },
+        () => {
+          forget(matchId, read);
+        },
+      );
+      return read;
+    },
+    overScored(matchId) {
+      kept.delete(matchId);
+    },
+  };
 }

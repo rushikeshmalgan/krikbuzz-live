@@ -12,6 +12,7 @@ import { createModerator, type Moderator } from './chat/moderation.js';
 import type { Config } from './config.js';
 import { createPool } from './db/pool.js';
 import { DEMO_MATCH } from './db/seed.js';
+import { createLeaderboardCache, leaderboardFor } from './predictions/leaderboard.js';
 import { scoredOverMessages } from './predictions/live.js';
 import { scoreInStatement, scoreOver } from './predictions/score-over.js';
 import { createConnectionHandler } from './realtime/connection.js';
@@ -84,7 +85,18 @@ export function startServer(config: Config, options: ServerOptions = {}): Promis
     provider: llm,
     limiter,
   });
-  const app = createApp({ config, pool, hub, moderator, asker, webDir: options.webDir ?? null });
+  // One board in memory per match, for GET /leaderboard and the live message alike; the
+  // scored-over listener below clears it (predictions/leaderboard.ts).
+  const leaderboard = createLeaderboardCache((matchId) => leaderboardFor(pool, matchId));
+  const app = createApp({
+    config,
+    pool,
+    hub,
+    moderator,
+    asker,
+    leaderboard,
+    webDir: options.webDir ?? null,
+  });
   const httpServer = createServer(app);
 
   // Bowls for the demo match whether or not anyone is connected. Each tick checks the
@@ -124,7 +136,7 @@ export function startServer(config: Config, options: ServerOptions = {}): Promis
     }
     hub.broadcastBall(event.ball);
   });
-  simulator?.onBall(scoredOverMessages({ pool, hub }));
+  simulator?.onBall(scoredOverMessages({ hub, leaderboard }));
   simulator?.onBall((event) => {
     if (event.breakAfter !== null) {
       hub.broadcast(event.ball.matchId, matchStatusMessage(event.breakAfter));

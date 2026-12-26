@@ -5,16 +5,19 @@ import type { Pool } from 'pg';
 import { requireAuth } from '../auth/middleware.js';
 import { AppError } from '../http/errors.js';
 import { parseBody } from '../http/validate.js';
-import { leaderboardFor } from './leaderboard.js';
+import type { LeaderboardCache } from './leaderboard.js';
 import { createPrediction } from './queries.js';
 import { predictionBodySchema } from './schemas.js';
 
 export function createPredictionsRouter({
   pool,
   jwtSecret,
+  leaderboard: board,
 }: {
   pool: Pool;
   jwtSecret: string;
+  // In memory until the match's next scored over (leaderboard.ts).
+  leaderboard: LeaderboardCache;
 }): Router {
   const router = Router();
 
@@ -41,7 +44,7 @@ export function createPredictionsRouter({
   );
 
   router.get('/:id/leaderboard', async (req, res) => {
-    const leaderboard = await leaderboardFor(pool, req.params.id);
+    const leaderboard = await board.get(req.params.id);
     if (leaderboard === null) {
       throw new AppError(404, 'NOT_FOUND', 'Match not found');
     }

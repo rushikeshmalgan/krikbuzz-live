@@ -246,5 +246,35 @@ describe.skipIf(testUrl === undefined || testUrl === '')('leaderboard (TEST_DATA
         exact: 1,
       });
     });
+
+    it('GET reads the database once per scored over: a change between overs shows after the next one', async () => {
+      await scored(CHEN, { over: 3, points: 10 });
+      const { server, simulator } = await serve();
+      const chenOnly = {
+        status: 200,
+        body: {
+          leaderboard: [
+            { rank: 1, userId: CHEN, name: 'Chen', points: 10, predictions: 1, exact: 1, close: 0 },
+          ],
+        },
+      };
+      expect(await getLeaderboard(server.port)).toEqual(chenOnly);
+
+      // Written straight to the table, as no route can: points change only when an over is
+      // scored, so the board in memory does not read it yet.
+      await scored(BALA, { over: 4, points: 10 });
+      expect(await getLeaderboard(server.port)).toEqual(chenOnly);
+
+      let overScored: OverScored | null = null;
+      for (let ticks = 0; overScored === null && ticks < 60; ticks += 1) {
+        overScored = (await simulator.tick())?.overScored ?? null;
+      }
+      expect(overScored).toMatchObject({ innings: 1, over: 1 });
+      await vi.waitFor(async () => {
+        const { body } = await getLeaderboard(server.port);
+        const { leaderboard } = body as { leaderboard: { userId: string }[] };
+        expect(leaderboard.map((entry) => entry.userId)).toEqual([BALA, CHEN]);
+      });
+    });
   });
 });

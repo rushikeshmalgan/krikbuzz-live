@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ball } from '../matches/views.js';
 import { createFanConnection, createHub, type FanSocket } from '../realtime/hub.js';
 import type { BallEvent } from '../sim/simulator.js';
+import { createLeaderboardCache, leaderboardFor } from './leaderboard.js';
 import { scoredOverMessages } from './live.js';
 
 class FakeSocket implements FanSocket {
@@ -58,7 +59,8 @@ function setup(pool: Pool) {
   const hub = createHub();
   const socket = new FakeSocket();
   hub.join(createFanConnection(socket, 'demo', null));
-  return { socket, listener: scoredOverMessages({ pool, hub }) };
+  const leaderboard = createLeaderboardCache((matchId) => leaderboardFor(pool, matchId));
+  return { socket, listener: scoredOverMessages({ hub, leaderboard }) };
 }
 
 afterEach(() => {
