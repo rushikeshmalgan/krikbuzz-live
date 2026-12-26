@@ -386,7 +386,8 @@ export default function HomePage() {
             {/* Hidden while the feed is down: the Reconnecting banner says why. */}
             {match && !error && banner !== reconnecting && (
               <span className="live-mark" data-paused={stopped}>
-                {stopped ? 'Paused' : 'Live'}
+                {/* Its own element so the smallest phones can show the dot and count alone. */}
+                <span className="live-word">{stopped ? 'Paused' : 'Live'}</span>
                 {feed.viewers !== null && (
                   // The open sockets watching (server "viewers" messages); null while this page
                   // is disconnected. aria-live off: a count that changes every few seconds is

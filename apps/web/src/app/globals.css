@@ -229,6 +229,7 @@ nav {
 header {
   height: var(--header-height);
   padding-inline: var(--gutter);
+  gap: var(--space-2); /* the slanted wordmark never touches the live mark */
 }
 
 header h1 {
@@ -825,6 +826,44 @@ button:disabled {
 .ask-chip:focus-visible,
 .voice-button:focus-visible {
   outline-color: var(--accent);
+}
+
+/* Phones: the live header keeps one row with its widest content, "PAUSED · 999" and Sign out
+   (measured 26 Dec from 320 to 480 px). Up to 470 px the account initial goes (the tab headings
+   keep it) and the live mark sits closer; up to 400 px the brand mark goes; below 350 px the live
+   mark shows the dot and the count only (the word stays for screen readers, and paused play also
+   shows "Match paused"). */
+@media (max-width: 470px) {
+  header .account-button span {
+    display: none;
+  }
+
+  header .live-mark {
+    gap: var(--space-1);
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 400px) {
+  header h1 svg {
+    display: none;
+  }
+}
+
+@media (max-width: 350px) {
+  /* As .sr-only: hidden from view, still read. */
+  header .live-word {
+    position: absolute;
+    width: var(--accessible-size);
+    height: var(--accessible-size);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  header .live-mark .viewers > [aria-hidden='true'] {
+    display: none;
+  }
 }
 
 .tab-heading {
