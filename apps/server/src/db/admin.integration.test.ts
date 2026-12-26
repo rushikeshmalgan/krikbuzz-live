@@ -128,14 +128,16 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         });
       }
 
+      // 15 s, not the default 5: a fresh Node process on a cold clone compiles on first start.
       it('sets the password and prints one line, with neither the email nor the password', async () => {
         const { stdout, stderr } = await runScript({ email: ADMIN.email, password: NEW_PASSWORD });
 
         expect(stdout).toBe('Admin password updated.\n');
         expect(stderr).toBe('');
         expect(await verifyPassword(NEW_PASSWORD, await hashOf(ADMIN.email))).toBe(true);
-      });
+      }, 15_000);
 
+      // 15 s, not the default 5: a fresh Node process on a cold clone compiles on first start.
       it('exits with code 1 and a message without the values when there is no such admin', async () => {
         const failure = (await runScript({
           email: 'nobody@example.com',
@@ -147,7 +149,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
         expect(failure.stderr).toMatch(/No user has ADMIN_EMAIL/);
         expect(failure.stderr).not.toContain('nobody@example.com');
         expect(failure.stderr).not.toContain(NEW_PASSWORD);
-      });
+      }, 15_000);
     });
   },
 );

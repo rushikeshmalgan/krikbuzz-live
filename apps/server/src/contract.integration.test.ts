@@ -813,11 +813,14 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
 
         await bowl(3); // 6, 7 and 8 happen while the fan is away
         const back = watch('matchId=demo&since=5');
-        await vi.waitFor(() =>
-          expect(back.frames.map((frame) => frame.json)).toContainEqual({
-            type: 'replay_done',
-            count: 3,
-          }),
+        // A wait for frames, not the brief's <1 s live-update rule (the load test measures that).
+        await vi.waitFor(
+          () =>
+            expect(back.frames.map((frame) => frame.json)).toContainEqual({
+              type: 'replay_done',
+              count: 3,
+            }),
+          { timeout: 5000 },
         );
         await bowl(2);
 
