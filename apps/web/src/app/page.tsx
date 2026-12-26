@@ -22,6 +22,7 @@ import {
   latestAnnouncement,
   thisOver,
 } from './match';
+import { MomentCardView, useMomentCard } from './moment-card';
 import { usePickHistory } from './pick-history';
 import { Predict } from './predict';
 import { rollDigits } from './score-roll';
@@ -338,6 +339,8 @@ export default function HomePage() {
   const stopped = match?.status === 'stopped';
   const now = useNow(Boolean(match?.resumesAt));
   const notice = match && !error && now !== null ? breakNotice(match, balls, now) : null;
+  // Innings 1 over, or the result (breaks are 0 by default, so play moves straight on).
+  const moment = useMomentCard(match, balls);
 
   useEffect(() => subscribe(setFeed), [attempt]);
   useEffect(() => {
@@ -438,6 +441,9 @@ export default function HomePage() {
                 <>
                   <Over balls={balls} />
                   <Commentary balls={balls} />
+                  {/* Live view only, so it never covers Predict, Chat or Ask. During a break
+                      the break's own notice says the same, so the card waits. */}
+                  {!notice && <MomentCardView card={moment.card} onDismiss={moment.dismiss} />}
                 </>
               )
             ) : (
