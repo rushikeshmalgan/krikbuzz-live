@@ -161,6 +161,10 @@
   /* Scoreboard illustration: lines only. Set the opacity to zero to hide the stadium. */
   --stadium-opacity: light-dark(0.75, 0.6);
   --stadium-line: var(--muted);
+  /* By day the score and the stadium sit on a pale green panel, with amber lamps and boards and
+     a red ball; at night there is no panel and all three are the amber. */
+  --hero: light-dark(#eef5ef, transparent);
+  --lamp: light-dark(#d99a1c, #f0b43f);
 
   background: var(--paper) var(--mown) fixed;
   color: var(--ink);
@@ -180,20 +184,63 @@
 }
 
 /* Day only. Past 520 px the page is a white sheet on the desk; corners are crisper, a four's
-   ring is heavier (the chips' own rules are under the over strip). */
+   ring is heavier (the chips' own rules are under the over strip). The desk is the daylight
+   outfield: pale green-grey with mown stripes, the day twin of the night's. */
 :root:not([data-theme='dark']) {
-  --desk: #eceef2;
+  --desk: #eef2ef;
+  --grass: #3d8b57;
+  --day-mown: repeating-linear-gradient(
+    90deg,
+    var(--clear) 0 72px,
+    color-mix(in srgb, var(--grass) 6%, transparent) 72px 144px
+  );
+  /* On a phone no desk shows and the side margins are narrower than a stripe, so they carry the
+     outfield's green as a soft edge instead. */
+  --edge-grass: color-mix(in srgb, var(--grass) 9%, var(--paper));
+  /* A boundary or wicket row in the commentary: its resting tint, and the brighter flash a new
+     one starts with (contrast checked at both). */
+  --row-boundary: #fdf6e4;
+  --row-boundary-flash: #fbe4ad;
+  --row-wicket: #fdf0f1;
+  --row-wicket-flash: #fbe0e3;
+  --row-flash-duration: 1.4s;
+  --row-reach: var(--space-2);
+  --live-edge: 2px;
   --four-ring: 2px;
   --radius-control: 4px;
   --radius-choice: 6px;
   --radius-stumps: 3px;
   --radius-sheet: 12px;
-  background: var(--desk);
+  background: var(--desk) var(--day-mown) fixed;
 }
 
 :root:not([data-theme='dark']) body {
   background: var(--paper);
   box-shadow: 0 0 0 var(--rule-width) var(--rule);
+}
+
+/* The page's width (--page-width): below it the sheet fills the screen, so the outfield shows
+   at the side margins, gone before the content starts. */
+@media (max-width: 520px) {
+  :root:not([data-theme='dark']) body {
+    background: linear-gradient(
+      90deg,
+      var(--edge-grass),
+      var(--paper) var(--gutter),
+      var(--paper) calc(100% - var(--gutter)),
+      var(--edge-grass)
+    );
+  }
+}
+
+/* The live accent by day: a thin red line along the top of the live header, grey while play
+   is paused. */
+:root:not([data-theme='dark']) header {
+  box-shadow: inset 0 var(--live-edge) 0 var(--live);
+}
+
+:root:not([data-theme='dark']) header:has(.live-mark[data-paused='true']) {
+  box-shadow: inset 0 var(--live-edge) 0 var(--faint);
 }
 
 * {
@@ -334,6 +381,7 @@ header h1 svg {
   isolation: isolate;
   overflow: hidden;
   padding: var(--space-5) var(--gutter) var(--space-6);
+  background-color: var(--hero);
 }
 
 .waiting {
@@ -352,6 +400,12 @@ header h1 svg {
   opacity: var(--stadium-opacity);
   /* Its lamps, boards and ball are drawn in the accent; here that is the live red. */
   --accent: var(--live);
+}
+
+/* The lamps and boards are in the masked group (the lamps through <use>, which inherits this);
+   the ball is outside it and stays red. */
+.stadium g[mask] {
+  --accent: var(--lamp);
 }
 
 .team,
@@ -506,6 +560,11 @@ header h1 svg {
 /* The over stays in delivery order, including any extra balls. */
 .over {
   padding: 0 var(--gutter) var(--space-6);
+}
+
+/* By day the score panel ends in a hard edge: the over starts a step below it. */
+:root:not([data-theme='dark']) .over {
+  padding-top: var(--space-5);
 }
 
 .over-heading h2,
@@ -693,6 +752,29 @@ header h1 svg {
 
 .tag[data-event='WICKET'] {
   color: var(--wicket);
+}
+
+/* Day only: a row with a boundary keeps a pale amber tint, a wicket a pale red one, reaching a
+   little past the text on both sides (shadows, so nothing moves). A new one flashes brighter
+   first (see Motion); under reduced motion it simply has the tint. */
+:root:not([data-theme='dark'])
+  .commentary
+  li:has(.tag:is([data-event='FOUR'], [data-event='SIX'])) {
+  --row-tint: var(--row-boundary);
+  --row-flash: var(--row-boundary-flash);
+}
+
+:root:not([data-theme='dark']) .commentary li:has(.tag[data-event='WICKET']) {
+  --row-tint: var(--row-wicket);
+  --row-flash: var(--row-wicket-flash);
+}
+
+:root:not([data-theme='dark']) .commentary li:has(.tag[data-event]) {
+  border-radius: var(--radius-control);
+  background-color: var(--row-tint);
+  box-shadow:
+    calc(-1 * var(--row-reach)) 0 0 var(--row-tint),
+    var(--row-reach) 0 0 var(--row-tint);
 }
 
 nav {
@@ -1632,6 +1714,23 @@ body:has(.chat-view) {
 @media (prefers-reduced-motion: no-preference) {
   .commentary .arrived {
     animation: line-in var(--line-duration) var(--ease-out);
+  }
+
+  /* By day a new boundary or wicket row also flashes, then settles to its tint. */
+  :root:not([data-theme='dark']) .commentary li.arrived:has(.tag[data-event]) {
+    animation:
+      line-in var(--line-duration) var(--ease-out),
+      row-flash var(--row-flash-duration) var(--ease-out);
+  }
+
+  @keyframes row-flash {
+    from,
+    20% {
+      background-color: var(--row-flash);
+      box-shadow:
+        calc(-1 * var(--row-reach)) 0 0 var(--row-flash),
+        var(--row-reach) 0 0 var(--row-flash);
+    }
   }
 
   .commentary .ai-arrived {
