@@ -223,13 +223,14 @@
    at the side margins, gone before the content starts. */
 @media (max-width: 520px) {
   :root:not([data-theme='dark']) body {
-    background: linear-gradient(
-      90deg,
-      var(--edge-grass),
-      var(--paper) var(--gutter),
-      var(--paper) calc(100% - var(--gutter)),
-      var(--edge-grass)
-    );
+    background: var(--paper)
+      linear-gradient(
+        90deg,
+        var(--edge-grass),
+        var(--paper) var(--gutter),
+        var(--paper) calc(100% - var(--gutter)),
+        var(--edge-grass)
+      );
   }
 }
 
