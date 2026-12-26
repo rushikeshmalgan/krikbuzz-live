@@ -1,7 +1,7 @@
 // One limit for every LLM call (25 Dec): AI commentary, Ask and the chat check share
-// LLM_MAX_PER_MINUTE calls in any 60 s (default 8) and LLM_DAILY_BUDGET calls per UTC day
+// LLM_MAX_PER_MINUTE calls in any 60 s (default 8) and LLM_DAILY_BUDGET calls per day
 // (default 100), so together they stay inside a free quota (Groq's free tier: 10 a minute and
-// 100 a day per model).
+// 100 a day per model). The day is Los Angeles time since 26 Dec, Gemini's quota day.
 //
 // Commentary may use at most 70% of each, rounded down (5 a minute and 70 a day by default),
 // so a fan's question always finds calls left, however busy the match. Ask and the chat check
@@ -21,6 +21,13 @@ export type LlmUse = 'commentary' | 'ask' | 'moderation';
 export const COMMENTARY_SHARE = 0.7;
 export const BACKOFF_MS = 60_000;
 const WINDOW_MS = 60_000;
+// The quota day's date as YYYY-MM-DD (en-CA writes dates that way); Intl applies summer time.
+const QUOTA_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 
 // Commentary's share of a limit: 70%, rounded down, so it never gets more than 70% (with 1 a
 // minute it gets none, and Ask keeps the one call).
@@ -65,8 +72,9 @@ export function createLlmLimiter({
       }
       // A sliding window: a call made exactly 60 s ago no longer counts.
       recent = recent.filter((call) => call.at > time - WINDOW_MS);
-      // The UTC date, so the day starts again at midnight UTC wherever the server runs.
-      const today = new Date(time).toISOString().slice(0, 10);
+      // The date in Los Angeles, wherever the server runs: Gemini's free quota resets at
+      // midnight Pacific time, so the budget does too (13:30 IST in winter, 12:30 in summer).
+      const today = QUOTA_DAY.format(time);
       if (today !== day) {
         day = today;
         usedToday = 0;

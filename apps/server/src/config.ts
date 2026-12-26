@@ -27,7 +27,8 @@ export interface Config {
   // null means "no LLM configured": AI features use their template fallbacks.
   llm: LlmConfig | null;
   // One LLM limit for AI commentary, Ask and the chat check together (ai/limiter.ts): calls in
-  // any 60 s, and calls per UTC day. Commentary may use at most 70% of each. 0 means no calls.
+  // any 60 s, and calls per day (Los Angeles time, Gemini's quota day). Commentary may use at
+  // most 70% of each. 0 means no calls.
   llmMaxPerMinute: number;
   llmDailyBudget: number;
 }

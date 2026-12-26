@@ -1,5 +1,5 @@
 // The one LLM limit that AI commentary, Ask and the chat check share (limiter.ts), on a clock
-// the tests move by hand: the calls allowed in any 60 s and in a UTC day, commentary's 70%
+// the tests move by hand: the calls allowed in any 60 s and in a day (Los Angeles), commentary's 70%
 // share (so Ask and the chat check always find calls left), and the 60 s pause after a 429.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backOffOn429, createLlmLimiter, type LlmLimiter, type LlmUse } from './limiter.js';
@@ -80,7 +80,7 @@ describe('createLlmLimiter: calls in any 60 s (LLM_MAX_PER_MINUTE)', () => {
   });
 });
 
-describe('createLlmLimiter: calls per UTC day (LLM_DAILY_BUDGET)', () => {
+describe('createLlmLimiter: calls per day, Los Angeles time (LLM_DAILY_BUDGET)', () => {
   it('shares the day the same way: commentary at most 7 of 10, the rest for Ask and the chat check', () => {
     const limiter = createLlmLimiter({ perMinute: 1000, perDay: 10, now: clockAt(MORNING).now });
 
@@ -88,15 +88,28 @@ describe('createLlmLimiter: calls per UTC day (LLM_DAILY_BUDGET)', () => {
     expect(takeMany(limiter, 'ask', 2) + takeMany(limiter, 'moderation', 2)).toBe(3);
   });
 
-  it('starts again at midnight UTC, not at local midnight', () => {
-    const clock = clockAt('2026-12-25T18:00:00Z'); // 23:30 in India
+  it('starts again at midnight in Los Angeles (Gemini’s quota day), not at midnight UTC or in India', () => {
+    const clock = clockAt('2026-12-25T23:00:00Z'); // 15:00 on 25 Dec in Los Angeles (PST)
     const limiter = createLlmLimiter({ perMinute: 1000, perDay: 2, now: clock.now });
 
     expect(takeMany(limiter, 'ask', 3)).toBe(2);
-    clock.set('2026-12-25T18:31:00Z'); // 26 Dec in India, still 25 Dec in UTC
+    clock.set('2026-12-26T00:30:00Z'); // a new UTC day, 06:00 on 26 Dec in India
     expect(limiter.take('ask')).toBe(false);
-    clock.set('2026-12-26T00:00:00Z');
+    clock.set('2026-12-26T07:59:59Z'); // 23:59:59 on 25 Dec in Los Angeles
+    expect(limiter.take('ask')).toBe(false);
+    clock.set('2026-12-26T08:00:00Z'); // midnight in Los Angeles: 13:30 in India
     expect(takeMany(limiter, 'ask', 3)).toBe(2);
+  });
+
+  it('follows Los Angeles summer time: midnight there is 07:00 UTC in July (12:30 in India)', () => {
+    const clock = clockAt('2027-07-01T06:00:00Z'); // 23:00 on 30 June in Los Angeles (PDT)
+    const limiter = createLlmLimiter({ perMinute: 1000, perDay: 1, now: clock.now });
+
+    expect(takeMany(limiter, 'ask', 2)).toBe(1);
+    clock.set('2027-07-01T06:59:59Z');
+    expect(limiter.take('ask')).toBe(false);
+    clock.set('2027-07-01T07:00:00Z');
+    expect(limiter.take('ask')).toBe(true);
   });
 
   it('0 a day: no call of any kind', () => {

@@ -143,7 +143,7 @@ describe('LLM settings', () => {
     expect(message).toContain('LLM_MODEL');
   });
 
-  it('reads LLM_DAILY_BUDGET (all LLM calls per UTC day, shared); the default is 100, a free quota', () => {
+  it('reads LLM_DAILY_BUDGET (all LLM calls per day, Los Angeles time, shared); the default is 100, a free quota', () => {
     expect(loadConfig(validEnv).llmDailyBudget).toBe(100);
     expect(loadConfig(withEnv({ LLM_DAILY_BUDGET: '50' })).llmDailyBudget).toBe(50);
     // 0: no LLM call at all, even with a key.
