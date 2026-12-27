@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from '../server.js';
 import type { Simulator } from '../sim/simulator.js';
 import { TEST_ENV } from '../testing/env.js';
 import { assertSafeTestDatabaseUrl, resetTestDatabase } from '../testing/test-database.js';
+import { HEARTBEAT_MS } from './hub.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
 
@@ -275,7 +276,7 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       expect((await b.closed).code).toBe(1006);
     });
 
-    it('pings every 30 s and drops a fan that never answers (the server runs the heartbeat)', async () => {
+    it('pings every 5 s and drops a fan that never answers (the server runs the heartbeat)', async () => {
       // Only setInterval is faked: the hub's heartbeat uses it, while ws, pg and the
       // simulator use setTimeout, which stays real.
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -286,10 +287,10 @@ describe.skipIf(testUrl === undefined || testUrl === '')(
       await vi.waitFor(() => expect(server.hub.fanCount('demo')).toBe(2));
 
       // First round: both fans pinged. Then real time for the answering fan's pong.
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(HEARTBEAT_MS);
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(server.hub.fanCount('demo')).toBe(2);
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(HEARTBEAT_MS);
 
       expect((await silent.closed).code).toBe(1006);
       expect(server.hub.fanCount('demo')).toBe(1);

@@ -139,7 +139,7 @@ Close codes: 4004 unknown match, 4000 bad params.
 
 Connection rules (ours):
 - Every message is a text frame of JSON.
-- Heartbeat: the server pings every 30 s; a client that has not answered the previous ping is disconnected. Browsers and the `ws` library answer pings on their own.
+- Heartbeat: the server pings every 5 s (every 30 s until 27 Dec); a client that has not answered the previous ping is disconnected, so a laptop put to sleep or a phone that lost signal leaves the viewer count within 5 to 10 s. A closed tab leaves at once. Browsers and the `ws` library answer pings on their own.
 - Backpressure: a client with more than 256 KiB waiting to be sent is disconnected at once (no close frame, so the client sees 1006). It should reconnect with `since` = the last seq it received.
 - Clients have nothing to send: their messages are ignored, and one over 4 KiB closes the connection with 1009.
 

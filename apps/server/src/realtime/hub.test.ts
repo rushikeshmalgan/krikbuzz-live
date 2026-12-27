@@ -1,7 +1,7 @@
 // The hub's rooms, broadcast, backpressure and heartbeat, with fake sockets: no network.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ball } from '../matches/views.js';
-import { ballFrame, createFanConnection, createHub, type FanSocket } from './hub.js';
+import { ballFrame, createFanConnection, createHub, HEARTBEAT_MS, type FanSocket } from './hub.js';
 
 // ws readyState values.
 const OPEN = 1;
@@ -437,14 +437,15 @@ describe('heartbeat', () => {
     expect(hub.fanCount('demo')).toBe(1);
   });
 
-  it('runs every 30 s by default once started, and stops with stop()', () => {
+  it('runs every 5 s by default once started, and stops with stop()', () => {
+    expect(HEARTBEAT_MS).toBe(5000);
     vi.useFakeTimers();
     const hub = createHub();
     const a = fan();
     hub.join(a.connection);
 
     hub.start();
-    vi.advanceTimersByTime(29_999);
+    vi.advanceTimersByTime(4_999);
     expect(a.socket.pings).toBe(0);
     vi.advanceTimersByTime(1);
     expect(a.socket.pings).toBe(1);

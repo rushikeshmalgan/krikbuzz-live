@@ -36,7 +36,7 @@ Verification: unit tests for over counting with wides/no-balls, wickets, innings
 
 ### T-007: WebSocket hub and replay
 Requirements: FR-RT-01..04 | Depends: T-005
-Acceptance: per-match rooms; broadcast after commit; replay = subscribe + buffer → fix a high-water mark → send DB backlog since `since` up to it in batches of 500 → flush buffer in seq order skipping seq ≤ last sent → live; heartbeat ping every 30 s.
+Acceptance: per-match rooms; broadcast after commit; replay = subscribe + buffer → fix a high-water mark → send DB backlog since `since` up to it in batches of 500 → flush buffer in seq order skipping seq ≤ last sent → live; heartbeat ping every 30 s (5 s since 27 Dec).
 Verification: test: connect with since=N while balls are arriving → received seqs are exactly N+1, N+2, ... with no gap or duplicate. | Risk: high
 Status (23 Dec): hub done and tested (`apps/server/src/realtime/`): rooms, broadcast after commit with one serialisation per ball, heartbeat 30 s, backpressure (drop over 256 KiB), fan count, close codes 4000/4004/1011. Replay then: a stub in `realtime/replay.ts` (`replayMissed`), with the design in its comment.
 Status (24 Dec): replay built. Claude (chat) wrote it from the design in `replay.ts`'s comment and the author reviewed it; Claude Code applied it: `createReplay(pool, hub)` in `realtime/replay.ts`, with the buffering in `hub.ts`.

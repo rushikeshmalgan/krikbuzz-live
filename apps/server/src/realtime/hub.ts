@@ -48,13 +48,17 @@ export function ballFrame(ball: Ball): string {
   return JSON.stringify({ type: 'ball', ...ball, sentAt: new Date().toISOString() });
 }
 
-// Heartbeat: a ping to every fan every 30 s; browsers and the ws library answer with a pong
+// Heartbeat: a ping to every fan every 5 s; browsers and the ws library answer with a pong
 // on their own. A fan that has not answered the previous ping is dropped: a phone that lost
 // signal or a closed laptop may never end its TCP connection, and it would stay in the room
 // forever, counted as a fan (the count decides whether AI commentary runs) and sent every
 // ball. The pings also keep proxies from closing a connection that is quiet while the
 // match is stopped.
-export const HEARTBEAT_MS = 30_000;
+// 5 s since 27 Dec (30 s before): a laptop put to sleep stayed in the viewer count for up to a
+// minute; now it leaves within 5 to 10 s. A closed tab leaves at once (the browser closes the
+// socket). The cost is one tiny frame per fan every 5 s. A fan whose pong takes longer than
+// 5 s is dropped, reconnects with since, and the replay fills the gap.
+export const HEARTBEAT_MS = 5_000;
 
 // Backpressure: send() never blocks. A fan that reads slowly only makes its own queue
 // (bufferedAmount) grow, so it does not hold up the other fans' sends; but that queue lives
