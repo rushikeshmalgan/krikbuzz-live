@@ -15,6 +15,27 @@ export function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) 
     .slice(-50);
 }
 
+// A fan's own message on its way (27 Dec): shown at once, before the server answers, because the
+// moderation check can take up to 3 s. Its id is below 0, so it never meets a database id.
+// `before` holds the ids on screen when it was sent.
+export type Outgoing = ChatMessage & { before: ReadonlySet<number> };
+
+// The confirmed messages, then the ones still on their way. The socket can bring a message back
+// before the POST answers: a confirmed message from the same sender with the same text that was
+// not on screen at sending time is that copy, so the one on its way steps aside and never doubles.
+export function withOutgoing(confirmed: ChatMessage[], outgoing: Outgoing[]) {
+  const waiting = outgoing.filter(
+    (item) =>
+      !confirmed.some(
+        (message) =>
+          !item.before.has(message.id) &&
+          message.user.id === item.user.id &&
+          message.text === item.text,
+      ),
+  );
+  return [...confirmed, ...waiting];
+}
+
 // Match the server's trimmed Unicode code point count, including emoji.
 export function messageLength(draft: string) {
   return [...draft.trim()].length;

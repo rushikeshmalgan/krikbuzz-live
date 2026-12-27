@@ -558,6 +558,62 @@ header h1 svg {
   white-space: nowrap;
 }
 
+/* Live (27 Dec): the slim bar that keeps the score and this over at the top once the over strip
+   has scrolled away (page.tsx LivePanel). It slides down; under reduced motion it just appears. */
+.pinned-score {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  max-width: var(--page-width);
+  margin-inline: auto;
+  padding: var(--space-2) var(--gutter);
+  background: var(--paper) var(--mown) fixed;
+  border-bottom: var(--rule-width) solid var(--chrome-edge);
+  translate: 0 -100%;
+  visibility: hidden;
+}
+
+.pinned-score[data-shown='true'] {
+  translate: 0 0;
+  visibility: visible;
+}
+
+/* Inside it, the compact score loses its own padding, edge and stickiness. */
+.pinned-score .scorebar {
+  position: static;
+  flex: 1 1 auto;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.pinned-score .strip {
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.pinned-score .strip li {
+  width: var(--ball-compact);
+  font-size: var(--size-sm);
+}
+
+/* Keyboard focus never scrolls under the pinned bar either. */
+:root:has(.pinned-score[data-shown='true']) {
+  scroll-padding-top: calc(var(--header-height) + var(--space-6));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pinned-score {
+    transition:
+      translate 0.2s var(--ease-out),
+      visibility 0.2s;
+  }
+}
+
 /* The over stays in delivery order, including any extra balls. */
 .over {
   padding: 0 var(--gutter) var(--space-6);
@@ -727,6 +783,35 @@ header h1 svg {
 
 .commentary h2 {
   padding-bottom: var(--space-2);
+}
+
+/* Commentary by over (27 Dec): a small heading per over. The latest two are open; the rest wait
+   behind one button. */
+.over-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding-block: var(--space-2);
+  border-bottom: var(--rule-width) solid var(--chrome-edge);
+  color: var(--muted);
+  font-size: var(--size-sm);
+}
+
+.over-line h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--size-sm);
+  font-weight: var(--weight-bold);
+}
+
+.earlier-overs {
+  display: block;
+  width: 100%;
+  margin-block: var(--space-4);
+  color: var(--ink);
+  background: var(--tint);
 }
 
 .commentary li {
@@ -1463,6 +1548,11 @@ body:has(.chat-view) {
   color: var(--accent);
 }
 
+/* A fan's own message on its way (27 Dec): shown at once, faded, until the server confirms it. */
+.chat-list [data-pending] {
+  opacity: 0.6;
+}
+
 .chat-body {
   flex: 1;
   min-width: 0;
@@ -1481,6 +1571,7 @@ body:has(.chat-view) {
 }
 
 .chat-meta time,
+.chat-sending,
 .composer-meta {
   font-family: var(--number-font);
   font-size: var(--size-xs);

@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Session } from './api';
-import { chatNotice, mergeMessages, messageLength, type ChatMessage } from './chat-messages';
+import {
+  chatNotice,
+  mergeMessages,
+  messageLength,
+  withOutgoing,
+  type ChatMessage,
+  type Outgoing,
+} from './chat-messages';
 import { singleFlight } from './single-flight';
 import { useSnapshot } from './use-snapshot';
 
@@ -43,6 +50,9 @@ export function useChatCooldown(userId?: string) {
 export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
   const history = useSnapshot<{ messages: ChatMessage[] }>('/api/matches/demo/chat?limit=50');
   const [sent, setSent] = useState<ChatMessage[]>([]);
+  // Messages on their way (27 Dec): on screen at once, until the server answers.
+  const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
+  const lastOutgoingId = useRef(0);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   // A double tap on Send posts one message: the second tap comes before `pending` re-renders.
@@ -51,10 +61,11 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
   const { wait, waitTotal } = cooldown;
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const messages = useMemo(
+  const confirmed = useMemo(
     () => mergeMessages(history.data?.messages ?? [], [...incoming, ...sent]),
     [history.data, incoming, sent],
   );
+  const messages = useMemo(() => withOutgoing(confirmed, outgoing), [confirmed, outgoing]);
   const count = messageLength(draft);
   const valid = count > 0 && count <= 280 && !draft.includes('\0');
   const notice = chatNotice({ wait, total: waitTotal, error, tooLong: count > 280 });
@@ -81,17 +92,34 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
   }
 
   async function post(session: Session, text: string) {
+    // 27 Dec: the message shows at once, faded, and the box empties. Moderation can take up to
+    // 3 s (the LLM check), and the sender shouldn't watch "Sending…" meanwhile. Other fans still
+    // get it only after the check, over the socket; a blocked message never reaches them.
+    lastOutgoingId.current -= 1;
+    const item: Outgoing = {
+      id: lastOutgoingId.current,
+      user: { id: session.user.id, name: session.user.name },
+      text,
+      createdAt: new Date().toISOString(),
+      before: new Set(confirmed.map((message) => message.id)),
+    };
+    const settle = () => setOutgoing((items) => items.filter((other) => other.id !== item.id));
     setPending(true);
     setError('');
+    setOutgoing((items) => [...items, item]);
+    setDraft('');
+    follow.current = true;
     try {
       const { message } = await api<{ message: ChatMessage }>('/api/matches/demo/chat', {
         token: session.token,
         body: { text },
       });
-      follow.current = true;
       setSent((items) => mergeMessages(items, [message]));
-      setDraft('');
+      settle();
     } catch (err) {
+      settle();
+      // Not sent: the text goes back in the box, unless a new message is being written there.
+      setDraft((current) => current || text);
       if (err instanceof ApiError && err.status === 401) return;
       if (err instanceof ApiError && err.status === 429) {
         cooldown.start(err.retryAfter ?? 10);
@@ -136,15 +164,26 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
         <ol className="chat-list" aria-label="Chat messages">
           {messages.map(({ id, user, text, createdAt }) => {
             const own = user.id === session?.user.id;
+            // On its way (an id below 0): read out once, when the confirmed copy replaces it.
+            const sending = id < 0;
             return (
-              <li key={id} data-own={own}>
+              <li
+                key={id}
+                data-own={own}
+                data-pending={sending || undefined}
+                aria-hidden={sending || undefined}
+              >
                 <span className="chat-avatar" aria-hidden="true">
                   {Array.from(user.name)[0]?.toUpperCase()}
                 </span>
                 <div className="chat-body">
                   <div className="chat-meta">
                     <strong>{own ? 'You' : user.name}</strong>
-                    <time dateTime={createdAt}>{time.format(new Date(createdAt))}</time>
+                    {sending ? (
+                      <span className="chat-sending">Sending…</span>
+                    ) : (
+                      <time dateTime={createdAt}>{time.format(new Date(createdAt))}</time>
+                    )}
                   </div>
                   <p>{text}</p>
                 </div>
@@ -161,7 +200,6 @@ export function Chat({ session, onSignIn, incoming, cooldown }: ChatProps) {
             aria-invalid={count > 280}
             placeholder="Write a message…"
             rows={1}
-            readOnly={pending}
             value={draft}
             onChange={(event) => {
               setDraft(event.target.value);

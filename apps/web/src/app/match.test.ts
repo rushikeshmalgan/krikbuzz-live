@@ -3,11 +3,13 @@ import {
   appendBalls,
   type Ball,
   ballNumber,
+  battingSide,
   chase,
   deliveryLabel,
   deliveryWords,
   highlight,
   latestAnnouncement,
+  oversNewestFirst,
   thisOver,
 } from './match';
 
@@ -240,4 +242,33 @@ it('puts each delivery of the over strip into words for screen readers', () => {
   for (const [fields, words] of cases) {
     expect(deliveryWords(ball(1, fields))).toBe(words);
   }
+});
+
+it('groups the commentary by over: newest over first, newest ball first, with runs and wickets', () => {
+  const one = ball(1, { over: 1, ballInOver: 1, runs: 1 });
+  const four = ball(2, { over: 1, ballInOver: 2, runs: 4 });
+  const out = ball(3, { over: 2, ballInOver: 1, wicket: true });
+  const wide = ball(4, { over: 2, ballInOver: 1, legal: false, extraType: 'wide', extras: 1 });
+  const six = ball(5, { innings: 2, over: 1, ballInOver: 1, runs: 6 });
+
+  expect(oversNewestFirst([one, four, out, wide, six])).toEqual([
+    { key: 5, innings: 2, over: 1, balls: [six], runs: 6, wickets: 0 },
+    { key: 3, innings: 1, over: 2, balls: [wide, out], runs: 1, wickets: 1 },
+    { key: 1, innings: 1, over: 1, balls: [four, one], runs: 5, wickets: 0 },
+  ]);
+});
+
+it('keeps the same over number of the two innings apart, and has no overs before the first ball', () => {
+  expect(oversNewestFirst([])).toEqual([]);
+  const groups = oversNewestFirst([ball(1, { over: 3 }), ball(2, { innings: 2, over: 3 })]);
+  expect(groups.map((group) => [group.innings, group.over])).toEqual([
+    [2, 3],
+    [1, 3],
+  ]);
+});
+
+it('names the side batting: team A in innings 1, team B in innings 2', () => {
+  const match = { teamA: 'India', teamB: 'Australia' };
+  expect(battingSide(match, 1)).toBe('India');
+  expect(battingSide(match, 2)).toBe('Australia');
 });

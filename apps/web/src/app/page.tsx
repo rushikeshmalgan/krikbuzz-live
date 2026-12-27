@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { useAccount } from './account';
 import { isAdmin } from './admin';
@@ -15,12 +15,15 @@ import { Brand, TabIcon, TeamFlag, ThemeIcon } from './icons';
 import {
   type Ball,
   type Match,
+  type OverGroup,
   ballNumber,
+  battingSide,
   chase,
   deliveryLabel,
   deliveryWords,
   highlight,
   latestAnnouncement,
+  oversNewestFirst,
   thisOver,
 } from './match';
 import { MomentCardView, useMomentCard } from './moment-card';
@@ -198,9 +201,34 @@ function useShownFrom(balls: Ball[]) {
   return seq;
 }
 
-function Over({ balls }: { balls: Ball[] }) {
-  const { deliveries, empty, runs } = thisOver(balls);
+// This over's chips, in delivery order with any extra balls. The pinned score shows them too.
+function Strip({ balls }: { balls: Ball[] }) {
+  const { deliveries, empty } = thisOver(balls);
   const shownFrom = useShownFrom(balls);
+  return (
+    <ol className="strip">
+      {deliveries.map((ball) => (
+        <li
+          key={ball.seq}
+          className={ball.seq > shownFrom ? 'arrived' : undefined}
+          data-kind={chipKind(ball)}
+          data-event={highlight(ball)}
+          data-extra={ball.extraType}
+          data-legal={ball.legal}
+        >
+          <span aria-hidden="true">{deliveryLabel(ball)}</span>
+          <span className="sr-only">{deliveryWords(ball)}</span>
+        </li>
+      ))}
+      {Array.from({ length: empty }, (_, i) => (
+        <li key={`empty-${i}`} className="unbowled" aria-hidden="true" />
+      ))}
+    </ol>
+  );
+}
+
+function Over({ balls }: { balls: Ball[] }) {
+  const { runs } = thisOver(balls);
   return (
     <section className="over" aria-labelledby="over-title">
       <div className="over-heading">
@@ -209,24 +237,7 @@ function Over({ balls }: { balls: Ball[] }) {
           <b>{runs}</b> {runs === 1 ? 'run' : 'runs'}
         </span>
       </div>
-      <ol className="strip">
-        {deliveries.map((ball) => (
-          <li
-            key={ball.seq}
-            className={ball.seq > shownFrom ? 'arrived' : undefined}
-            data-kind={chipKind(ball)}
-            data-event={highlight(ball)}
-            data-extra={ball.extraType}
-            data-legal={ball.legal}
-          >
-            <span aria-hidden="true">{deliveryLabel(ball)}</span>
-            <span className="sr-only">{deliveryWords(ball)}</span>
-          </li>
-        ))}
-        {Array.from({ length: empty }, (_, i) => (
-          <li key={`empty-${i}`} className="unbowled" aria-hidden="true" />
-        ))}
-      </ol>
+      <Strip balls={balls} />
     </section>
   );
 }
@@ -243,50 +254,119 @@ function Announcer({ match, balls }: { match: Match; balls: Ball[] }) {
   );
 }
 
-function Commentary({ balls }: { balls: Ball[] }) {
+// Open by default (27 Dec): the over being bowled and the one before it. The earlier overs wait
+// behind one button, so the page stays short; once opened, they stay open as new overs come.
+const OPEN_OVERS = 2;
+
+function Commentary({ match, balls }: { match: Match; balls: Ball[] }) {
   const shownFrom = useShownFrom(balls);
   // AI lines already there when the list first showed stay still; a later one shimmers in.
   const [aiAtStart] = useState(
     () => new Set(balls.filter((ball) => ball.commentarySource === 'ai').map((ball) => ball.seq)),
   );
+  const [showEarlier, setShowEarlier] = useState(false);
+  const overs = oversNewestFirst(balls);
+  const earlier = overs.slice(OPEN_OVERS);
+
+  function commentaryLine(ball: Ball) {
+    const tag = highlight(ball);
+    return (
+      <li key={ball.seq} className={ball.seq > shownFrom ? 'arrived' : undefined}>
+        <b className="position">{ballNumber(ball)}</b>
+        {/* The key swaps the paragraph when the AI line replaces the template one, in
+            place: the list keeps its order and length. */}
+        <p
+          key={ball.commentarySource ?? 'none'}
+          className={
+            ball.commentarySource === 'ai' && !aiAtStart.has(ball.seq) ? 'ai-arrived' : undefined
+          }
+        >
+          {tag && (
+            <span className="tag" data-event={tag}>
+              {tag}
+            </span>
+          )}
+          {ball.commentarySource === 'ai' && (
+            // The line was written by the LLM from this ball's facts (template lines have none).
+            <span className="tag ai" title="Written by AI from this ball's facts">
+              <span aria-hidden="true">AI</span>
+              <span className="sr-only">AI commentary:</span>
+            </span>
+          )}
+          {ball.commentary ?? `${ball.bowler} to ${ball.batter}, ${deliveryLabel(ball)}`}
+        </p>
+      </li>
+    );
+  }
+
+  // One over: a small heading (the over, the side batting, its runs and wickets), then its balls.
+  function overGroup(group: OverGroup) {
+    return (
+      <div key={group.key} className="over-group">
+        <div className="over-line">
+          <h3>
+            Over {group.over} · {battingSide(match, group.innings)}
+          </h3>
+          <span>
+            {group.runs} {group.runs === 1 ? 'run' : 'runs'}
+            {group.wickets > 0 &&
+              `, ${group.wickets} ${group.wickets === 1 ? 'wicket' : 'wickets'}`}
+          </span>
+        </div>
+        <ol>{group.balls.map(commentaryLine)}</ol>
+      </div>
+    );
+  }
+
   return (
     <section className="commentary" aria-labelledby="commentary-title">
       <h2 id="commentary-title">Commentary</h2>
-      <ol>
-        {balls.toReversed().map((ball) => {
-          const tag = highlight(ball);
-          return (
-            <li key={ball.seq} className={ball.seq > shownFrom ? 'arrived' : undefined}>
-              <b className="position">{ballNumber(ball)}</b>
-              {/* The key swaps the paragraph when the AI line replaces the template one, in
-                  place: the list keeps its order and length. */}
-              <p
-                key={ball.commentarySource ?? 'none'}
-                className={
-                  ball.commentarySource === 'ai' && !aiAtStart.has(ball.seq)
-                    ? 'ai-arrived'
-                    : undefined
-                }
-              >
-                {tag && (
-                  <span className="tag" data-event={tag}>
-                    {tag}
-                  </span>
-                )}
-                {ball.commentarySource === 'ai' && (
-                  // The line was written by the LLM from this ball's facts (template lines have none).
-                  <span className="tag ai" title="Written by AI from this ball's facts">
-                    <span aria-hidden="true">AI</span>
-                    <span className="sr-only">AI commentary:</span>
-                  </span>
-                )}
-                {ball.commentary ?? `${ball.bowler} to ${ball.batter}, ${deliveryLabel(ball)}`}
-              </p>
-            </li>
-          );
-        })}
-      </ol>
+      {overs.slice(0, OPEN_OVERS).map(overGroup)}
+      {earlier.length > 0 && (
+        <button
+          type="button"
+          className="earlier-overs"
+          aria-expanded={showEarlier}
+          aria-controls="earlier-overs"
+          onClick={() => setShowEarlier((open) => !open)}
+        >
+          {showEarlier ? 'Hide earlier overs' : `Show earlier overs (${earlier.length})`}
+        </button>
+      )}
+      <div id="earlier-overs" hidden={!showEarlier}>
+        {showEarlier && earlier.map(overGroup)}
+      </div>
     </section>
+  );
+}
+
+// Live, below the score (27 Dec): the over and the commentary. Once the over strip has scrolled
+// above the screen, a slim bar keeps the score and this over at the top, so a fan reading
+// earlier overs still sees the match. The bar repeats what the page already says, so screen
+// readers skip it (aria-hidden; nothing in it takes focus).
+function LivePanel({ match, balls }: { match: Match; balls: Ball[] }) {
+  const overEnd = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    const element = overEnd.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setPinned(!entry.isIntersecting && entry.boundingClientRect.top < 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <Over balls={balls} />
+      <div ref={overEnd} />
+      <Commentary match={match} balls={balls} />
+      <div className="pinned-score" data-shown={pinned} aria-hidden="true">
+        <Score match={match} balls={balls} compact />
+        <Strip balls={balls} />
+      </div>
+    </>
   );
 }
 
@@ -438,8 +518,7 @@ export default function HomePage() {
             {live ? (
               balls.length > 0 && (
                 <>
-                  <Over balls={balls} />
-                  <Commentary balls={balls} />
+                  <LivePanel match={match} balls={balls} />
                   {/* Live view only, so it never covers Predict, Chat or Ask. During a break
                       the break's own notice says the same, so the card waits. */}
                   {!notice && <MomentCardView card={moment.card} onDismiss={moment.dismiss} />}

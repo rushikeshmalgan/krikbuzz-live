@@ -95,6 +95,46 @@ export function thisOver(balls: Ball[]) {
   };
 }
 
+// The commentary's overs (27 Dec), newest first, each with its balls newest first, so the list
+// can keep the latest overs open and fold the rest. An over is a run of balls with the same
+// innings and over number; the feed keeps only the current game, so a run never mixes games.
+export type OverGroup = {
+  // The over's first ball: unique, and the same while the over fills up.
+  key: number;
+  innings: 1 | 2;
+  over: number;
+  balls: Ball[];
+  runs: number;
+  wickets: number;
+};
+
+export function oversNewestFirst(balls: Ball[]): OverGroup[] {
+  const groups: OverGroup[] = [];
+  for (const ball of balls) {
+    const group = groups.at(-1);
+    if (group && group.innings === ball.innings && group.over === ball.over) {
+      group.balls.push(ball);
+      group.runs += ball.runs + ball.extras;
+      group.wickets += ball.wicket ? 1 : 0;
+    } else {
+      groups.push({
+        key: ball.seq,
+        innings: ball.innings,
+        over: ball.over,
+        balls: [ball],
+        runs: ball.runs + ball.extras,
+        wickets: ball.wicket ? 1 : 0,
+      });
+    }
+  }
+  return groups.reverse().map((group) => ({ ...group, balls: group.balls.toReversed() }));
+}
+
+// The side batting in an innings: team A bats first.
+export function battingSide(match: Pick<Match, 'teamA' | 'teamB'>, innings: 1 | 2) {
+  return innings === 1 ? match.teamA : match.teamB;
+}
+
 export function highlight(ball: Ball) {
   if (ball.wicket) return 'WICKET';
   if (ball.runs === 4) return 'FOUR';
