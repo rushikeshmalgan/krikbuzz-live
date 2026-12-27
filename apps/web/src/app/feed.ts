@@ -1,7 +1,7 @@
 import { api, type Leader } from './api';
 import { mergeMessages, type ChatMessage } from './chat-messages';
 import { appendBalls, matchStatuses, type Ball, type Match } from './match';
-import { buckets, type ScoredOver } from './predictions';
+import { buckets, scoredOvers, type ScoredOver } from './predictions';
 
 export type FeedState = {
   match: Match | null;
@@ -97,6 +97,10 @@ export function subscribe(onChange: (state: FeedState) => void) {
   // Until this connection's replay_done: its balls are replayed, so they may be older than the
   // match's latest status.
   let replaying = true;
+  // Socket messages that set the rankings or the match status: a refresh() answer that left
+  // the server before one of them must not overwrite it.
+  let boardFrames = 0;
+  let statusFrames = 0;
 
   function update(changes: Partial<FeedState>) {
     state = { ...state, ...changes };
@@ -106,6 +110,8 @@ export function subscribe(onChange: (state: FeedState) => void) {
   const lastSeq = () => state.balls.at(-1)?.seq ?? 0;
 
   function connect() {
+    // A hidden page opens no socket (27 Dec): onVisible connects once it is shown.
+    if (page?.visibilityState === 'hidden') return;
     const ws = new WebSocket(socketUrl(lastSeq()));
     socket = ws;
     replaying = true;
@@ -123,6 +129,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
         // failed replay closes the socket instead, so this always means "caught up".
         const { count } = frame;
         replaying = false;
+        fillScores();
         // The replay could not start right after this page's last ball: reload the match and
         // its latest balls. Live balls keep coming over this socket meanwhile.
         if (frame.gap === true) void reloadSnapshot();
@@ -154,6 +161,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
         return;
       }
       if (frame?.type === 'leaderboard' && Array.isArray(frame.leaderboard)) {
+        boardFrames += 1;
         update({ leaderboard: frame.leaderboard });
         return;
       }
@@ -166,6 +174,7 @@ export function subscribe(onChange: (state: FeedState) => void) {
       if (frame?.type === 'match_status') {
         // A break starts (after its ball) or ends (just before the next ball).
         if (!state.match || !matchStatuses.includes(frame.status)) return;
+        statusFrames += 1;
         const resumesAt = typeof frame.resumesAt === 'string' ? frame.resumesAt : null;
         update({ match: { ...state.match, status: frame.status, resumesAt } });
         return;
@@ -224,13 +233,83 @@ export function subscribe(onChange: (state: FeedState) => void) {
     };
   }
 
-  // Back on the tab: a phone may have dropped the socket while the page was hidden, and the next
-  // retry can be up to 10 s away. Reconnect now instead. Not after a rejected request (error).
+  // Back on the tab: the socket was closed while the page was hidden (onHidden), or a phone
+  // dropped it, and the next retry can be up to 10 s away. Reconnect now: the replay brings the
+  // missed balls, refresh() the rest. Not after a rejected request (error).
   function onVisible() {
     if (document.visibilityState !== 'visible' || socket || !state.match || state.error) return;
     clearTimeout(retryTimer);
     delay = 1000;
     connect();
+    void refresh();
+  }
+
+  // Hidden (27 Dec): a tab in the background, a locked phone, a laptop whose lid is shut. Close
+  // the socket, so the server takes this page out of the viewer count at once (a closed socket
+  // leaves at once; measured live, 0.4 s), and wait for onVisible. The server's heartbeat can't
+  // do this on Render: its proxy answers the server's pings itself, so a sleeping laptop stayed
+  // counted (measured live on 27 Dec: a socket that never answered got no ping in 75 s, and
+  // stayed). A retry due meanwhile waits too. No banner: nothing is wrong.
+  function onHidden() {
+    if (!state.match || state.error) return;
+    clearTimeout(retryTimer);
+    const closing = socket;
+    socket = undefined;
+    closing?.close();
+    if (state.viewers !== null) update({ viewers: null });
+  }
+
+  function onVisibility() {
+    if (document.visibilityState === 'hidden') onHidden();
+    else onVisible();
+  }
+
+  // What the socket sends only once, and a replay doesn't bring back (it replays balls): the
+  // match's status, the latest chat and the rankings. Each answer is applied on its own, and a
+  // failed one leaves the page as it was.
+  async function refresh() {
+    const { signal } = lifetime;
+    const boardAt = boardFrames;
+    const statusAt = statusFrames;
+    const get = <T>(path: string, apply: (data: T | undefined) => void) =>
+      api<T>(path, { signal }).then(
+        (data) => {
+          if (!signal.aborted) apply(data);
+        },
+        () => {
+          // The page keeps what it has.
+        },
+      );
+    await Promise.all([
+      get<Match[]>('/api/matches', (matches) => {
+        const match = Array.isArray(matches)
+          ? matches.find((item) => item.id === 'demo')
+          : undefined;
+        if (!match || !state.match || statusFrames !== statusAt) return;
+        if (!matchStatuses.includes(match.status)) return;
+        update({
+          match: { ...state.match, status: match.status, resumesAt: match.resumesAt ?? null },
+        });
+      }),
+      get<{ messages: ChatMessage[] }>('/api/matches/demo/chat?limit=50', (data) => {
+        if (Array.isArray(data?.messages))
+          update({ chat: mergeMessages(state.chat, data.messages) });
+      }),
+      get<{ leaderboard: Leader[] }>('/api/matches/demo/leaderboard', (data) => {
+        if (Array.isArray(data?.leaderboard) && boardFrames === boardAt) {
+          update({ leaderboard: data.leaderboard });
+        }
+      }),
+    ]);
+  }
+
+  // Over results the socket didn't bring (27 Dec): an over that ended while the page was away,
+  // hidden or offline, or before it opened. Worked out from the balls, as the server scores them.
+  function fillScores() {
+    const key = ({ cycle, innings, over }: ScoredOver) => `${cycle}-${innings}-${over}`;
+    const known = new Set(state.scores.map(key));
+    const missing = scoredOvers(state.balls).filter((score) => !known.has(key(score)));
+    if (missing.length) update({ scores: [...state.scores, ...missing].slice(-20) });
   }
 
   async function reloadSnapshot() {
@@ -272,11 +351,11 @@ export function subscribe(onChange: (state: FeedState) => void) {
   }
 
   const page = typeof document === 'undefined' ? undefined : document;
-  page?.addEventListener('visibilitychange', onVisible);
+  page?.addEventListener('visibilitychange', onVisibility);
   void start();
   return () => {
     lifetime.abort();
-    page?.removeEventListener('visibilitychange', onVisible);
+    page?.removeEventListener('visibilitychange', onVisibility);
     clearTimeout(retryTimer);
     clearTimeout(bannerTimer);
     clearTimeout(downTimer);

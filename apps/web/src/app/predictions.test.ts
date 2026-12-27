@@ -1,7 +1,15 @@
 import { expect, it } from 'vitest';
 import type { Ball, Match } from './match';
 import { scorePicks, voidPicks, type SavedPick } from './pick-history';
-import { lockedMessage, nextOver, ownRankNote, pointsFor, skipLocked } from './predictions';
+import {
+  bucketFor,
+  lockedMessage,
+  nextOver,
+  ownRankNote,
+  pointsFor,
+  scoredOvers,
+  skipLocked,
+} from './predictions';
 
 const match: Match = {
   id: 'demo',
@@ -171,4 +179,68 @@ it('tells a signed-in fan the board does not list them yet, and says nothing oth
   expect(ownRankNote([...rows(2), { userId: 'me' }], 'me')).toBeNull();
   expect(ownRankNote(rows(3), undefined)).toBeNull();
   expect(ownRankNote([], 'me')).toBeNull();
+});
+
+it('buckets runs as the server does: 5 and 10 are the edges', () => {
+  expect([0, 5, 6, 10, 11, 24].map(bucketFor)).toEqual([
+    '0-5',
+    '0-5',
+    '6-10',
+    '6-10',
+    '11+',
+    '11+',
+  ]);
+});
+
+it('works out ended overs from their balls, extras included, and leaves the rest out', () => {
+  let seq = 0;
+  const ball = (
+    innings: 1 | 2,
+    over: number,
+    ballInOver: number,
+    extra: Partial<Ball> = {},
+  ): Ball => ({
+    ...wide,
+    seq: ++seq,
+    innings,
+    over,
+    ballInOver,
+    legal: true,
+    runs: 1,
+    extras: 0,
+    extraType: null,
+    ...extra,
+  });
+  const overOne = [
+    ball(1, 1, 0, { legal: false, runs: 0, extras: 1, extraType: 'wide' }),
+    ...[1, 2, 3, 4, 5, 6].map((n) => ball(1, 1, n, { runs: n === 6 ? 4 : 1 })),
+  ];
+  // Over 1: 1 wide + 5 singles + a four = 10. Over 2 is still being bowled.
+  const playing = [...overOne, ball(1, 2, 1), ball(1, 2, 2)];
+  expect(scoredOvers(playing)).toEqual([
+    { cycle: 1, innings: 1, over: 1, runs: 10, bucket: '6-10' },
+  ]);
+
+  // All out on the third ball of over 2: the part bowled is the over, as on the server.
+  const allOut = [
+    ...playing,
+    ball(1, 2, 3, { wicket: true, runs: 0, score: { ...wide.score, wickets: 10 } }),
+  ];
+  expect(scoredOvers(allOut).map(({ over, runs }) => [over, runs])).toEqual([
+    [1, 10],
+    [2, 2],
+  ]);
+  // The same over ends once innings 2 has started, too.
+  expect(
+    scoredOvers([...playing, ball(2, 1, 1)]).map(({ innings, over }) => [innings, over]),
+  ).toEqual([
+    [1, 1],
+    [1, 2],
+  ]);
+
+  // A list that starts mid-over cannot sum that over; only whole overs are scored.
+  expect(scoredOvers(overOne.slice(3))).toEqual([]);
+  // Only the current game: the balls of an earlier one are ignored.
+  expect(scoredOvers([...overOne, { ...ball(1, 1, 1), cycle: 2 }])).toEqual([]);
+  expect(scoredOvers([])).toEqual([]);
 });

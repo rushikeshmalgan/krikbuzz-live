@@ -54,9 +54,11 @@ export function ballFrame(ball: Ball): string {
 // forever, counted as a fan (the count decides whether AI commentary runs) and sent every
 // ball. The pings also keep proxies from closing a connection that is quiet while the
 // match is stopped.
-// 5 s since 27 Dec (30 s before): a laptop put to sleep stayed in the viewer count for up to a
-// minute; now it leaves within 5 to 10 s. A closed tab leaves at once (the browser closes the
-// socket). The cost is one tiny frame per fan every 5 s. A fan whose pong takes longer than
+// 5 s since 27 Dec (30 s before): a silent fan now leaves within 5 to 10 s, where the pings
+// reach it (locally and in the tests). Behind Render's proxy they don't: the proxy answers them
+// itself (measured 27 Dec: a socket that never answered got no ping in 75 s, and stayed). So
+// the web app closes its socket when the page is hidden (web feed.ts), and a closed tab leaves
+// at once. The cost is one tiny frame per fan every 5 s. A fan whose pong takes longer than
 // 5 s is dropped, reconnects with since, and the replay fills the gap.
 export const HEARTBEAT_MS = 5_000;
 

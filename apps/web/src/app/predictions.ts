@@ -1,4 +1,11 @@
-import { BALLS_PER_OVER, DEMO_OVERS, runsNeeded, type Ball, type Match } from './match';
+import {
+  BALLS_PER_OVER,
+  DEMO_OVERS,
+  inningsEnded,
+  runsNeeded,
+  type Ball,
+  type Match,
+} from './match';
 
 export const buckets = ['0-5', '6-10', '11+'] as const;
 export type Bucket = (typeof buckets)[number];
@@ -66,4 +73,47 @@ export function ownRankNote(rows: { userId: string }[], userId: string | undefin
 export function pointsFor(pick: Bucket, result: Bucket): number {
   if (pick === result) return 10;
   return Math.abs(buckets.indexOf(pick) - buckets.indexOf(result)) === 1 ? 3 : 0;
+}
+
+// The server's buckets (predictions/scoring.ts bucketFor): 0 to 5 runs, 6 to 10, 11 or more.
+export function bucketFor(runs: number): Bucket {
+  if (runs <= 5) return '0-5';
+  return runs <= 10 ? '6-10' : '11+';
+}
+
+// The result of every over of the current game that has ended (27 Dec), worked out from its balls
+// the way the server scores it (predictions/score-over.ts): every run of the over, extras
+// included, in bucketFor's bucket. An over has ended at its sixth legal ball, or with its innings
+// (all out, or the chase won). The feed adds these after a replay, so a pick whose over was
+// scored while the page was away (hidden or offline) still shows its points: over_scored is
+// sent once, and a replay brings back balls only. An over whose first ball the list lacks is
+// left out, since its sum would be short.
+export function scoredOvers(balls: Ball[]): ScoredOver[] {
+  const game = balls.at(-1)?.cycle;
+  const current = balls.filter((ball) => ball.cycle === game);
+  const overs = new Map<string, { over: Over; runs: number; whole: boolean; ended: boolean }>();
+  for (const ball of current) {
+    const key = `${ball.innings}-${ball.over}`;
+    let entry = overs.get(key);
+    if (!entry) {
+      // An over's first delivery is its first legal ball, or an extra bowled before it.
+      const whole = ball.ballInOver <= 1;
+      entry = {
+        over: { cycle: ball.cycle, innings: ball.innings, over: ball.over },
+        runs: 0,
+        whole,
+        ended: false,
+      };
+      overs.set(key, entry);
+    }
+    entry.runs += ball.runs + ball.extras;
+    if (ball.legal && ball.ballInOver === BALLS_PER_OVER) entry.ended = true;
+  }
+  const scored: ScoredOver[] = [];
+  for (const { over, runs, whole, ended } of overs.values()) {
+    const lastOfInnings = current.findLast((ball) => ball.innings === over.innings);
+    const inningsOver = lastOfInnings?.over === over.over && inningsEnded(current, over.innings);
+    if (whole && (ended || inningsOver)) scored.push({ ...over, runs, bucket: bucketFor(runs) });
+  }
+  return scored;
 }

@@ -569,3 +569,70 @@ it('connects once a retried first load succeeds, with no error shown', async () 
   expect(sockets).toHaveLength(1);
   stop();
 });
+
+it('closes the socket while the page is hidden, so it leaves the viewer count, and catches up when shown', async () => {
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  vi.stubGlobal('document', page);
+  const changed = () => page.dispatchEvent(new Event('visibilitychange'));
+  const { requests, state, banners, stop } = await start();
+  const first = sockets[0]!;
+  first.emit({ type: 'viewers', matchId: 'demo', count: 3 });
+  expect(state().viewers).toBe(3);
+
+  page.visibilityState = 'hidden';
+  changed();
+  expect(first.close).toHaveBeenCalledTimes(1);
+  expect(state().viewers).toBeNull();
+  // Closed on purpose: no retry and no banner, however long the page stays hidden.
+  first.onclose!({ code: 1005 });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sockets).toHaveLength(1);
+  expect(banners().every((banner) => banner === '')).toBe(true);
+
+  const before = requests.mock.calls.length;
+  page.visibilityState = 'visible';
+  changed();
+  expect(sockets).toHaveLength(2);
+  expect(sockets[1]!.url).toContain('since=1');
+  sockets[1]!.sendFrame(2);
+  sockets[1]!.emit({ type: 'replay_done', count: 1 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state().balls.map((b) => b.seq)).toEqual([1, 2]);
+  expect(state().banner).toBe('');
+  // What the socket would have sent meanwhile and a replay doesn't bring: status, chat, rankings.
+  const paths = requests.mock.calls.slice(before).map(([url]) => {
+    const { pathname, search } = new URL(url);
+    return pathname + search;
+  });
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      '/api/matches',
+      '/api/matches/demo/chat?limit=50',
+      '/api/matches/demo/leaderboard',
+    ]),
+  );
+  stop();
+});
+
+it('opens no socket for a page loaded in the background, and connects once it is shown', async () => {
+  const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+  vi.stubGlobal('document', page);
+  const { stop } = await start();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(sockets).toHaveLength(0);
+  page.visibilityState = 'visible';
+  page.dispatchEvent(new Event('visibilitychange'));
+  expect(sockets).toHaveLength(1);
+  stop();
+});
+
+it('fills in an over the socket never scored, from the replayed balls, once', async () => {
+  const { state, stop } = await start();
+  const socket = sockets[0]!;
+  for (let seq = 2; seq <= 6; seq++) socket.sendFrame(seq);
+  socket.emit({ type: 'replay_done', count: 5 });
+  expect(state().scores).toEqual([{ cycle: 1, innings: 1, over: 1, runs: 6, bucket: '6-10' }]);
+  socket.emit({ type: 'replay_done', count: 0 });
+  expect(state().scores).toHaveLength(1);
+  stop();
+});
